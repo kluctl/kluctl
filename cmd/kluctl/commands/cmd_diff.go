@@ -27,7 +27,8 @@ type diffCmd struct {
 }
 
 func (cmd *diffCmd) Help() string {
-	return `The output is by default in human readable form (a table combined with unified diffs).
+	return `By default, the output lists changed objects and shows unified diffs grouped by field path.
+Diff colors are only used on a terminal. Set --no-color or NO_COLOR to disable them.
 The output can also be changed to output a yaml file. Please note however that the format
 is currently not documented and prone to changes.
 After the diff is performed, the command will also search for prunable objects and list them.`

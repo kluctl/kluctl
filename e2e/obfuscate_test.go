@@ -90,6 +90,6 @@ func TestObfuscateSecrets(t *testing.T) {
 	stdout, _ = p.KluctlMust(t, "deploy", "--yes", "-t", "test")
 	assert.NotContains(t, stdout, base64.StdEncoding.EncodeToString([]byte("secret_value_5")))
 	assert.NotContains(t, stdout, base64.StdEncoding.EncodeToString([]byte("secret_value_6")))
-	assert.Contains(t, stdout, "data[\"secret.dot1\"] | +***** (obfuscated)")
-	assert.Contains(t, stdout, "data[\"secret.dot2\"] | +***** (obfuscated)")
+	assert.Contains(t, stdout, "data[\"secret.dot1\"]\n    +***** (obfuscated)")
+	assert.Contains(t, stdout, "data[\"secret.dot2\"]\n    +***** (obfuscated)")
 }
