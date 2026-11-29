@@ -159,5 +159,5 @@ func (cmd *webuiRunCmd) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return server.Run(cmd.Host, cmd.Port, isTerminal)
+	return server.Run(cmd.Host, cmd.Port, isTerminalOutput(origStderr))
 }

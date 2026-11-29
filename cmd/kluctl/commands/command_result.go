@@ -4,19 +4,25 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/table"
 	"github.com/kluctl/kluctl/lib/status"
+	"github.com/kluctl/kluctl/lib/term"
 	"github.com/kluctl/kluctl/lib/yaml"
 	"github.com/kluctl/kluctl/v2/cmd/kluctl/args"
 	"github.com/kluctl/kluctl/v2/pkg/diff"
 	"github.com/kluctl/kluctl/v2/pkg/types/k8s"
 	"github.com/kluctl/kluctl/v2/pkg/types/result"
-	"github.com/kluctl/kluctl/v2/pkg/utils"
-	"io"
-	"os"
-	"strings"
 )
 
-func formatCommandResultText(cr *result.CommandResult, short bool) string {
+func formatCommandResultText(cr *result.CommandResult, short, color bool) string {
 	buf := bytes.NewBuffer(nil)
 
 	var newObjects []k8s.ObjectRef
@@ -52,15 +58,12 @@ func formatCommandResultText(cr *result.CommandResult, short bool) string {
 		prettyObjectRefs(buf, changedObjects)
 
 		if !short {
-			buf.WriteString("\n")
-			for i, o := range cr.Objects {
+			for _, o := range cr.Objects {
 				if len(o.Changes) == 0 {
 					continue
 				}
-				if i != 0 {
-					buf.WriteString("\n")
-				}
-				prettyChanges(buf, o.Ref, o.Changes)
+				buf.WriteByte('\n')
+				prettyChanges(buf, o.Ref, o.Changes, color)
 			}
 		}
 	}
@@ -94,7 +97,7 @@ func formatCommandResultText(cr *result.CommandResult, short bool) string {
 
 func prettyObjectRefs(buf io.StringWriter, refs []k8s.ObjectRef) {
 	for _, ref := range refs {
-		_, _ = buf.WriteString(fmt.Sprintf("  %s\n", ref.String()))
+		_, _ = buf.WriteString(fmt.Sprintf("  %s\n", escapeTextControls(ref.String())))
 	}
 }
 
@@ -102,23 +105,67 @@ func prettyErrors(buf io.StringWriter, errors []result.DeploymentError) {
 	for _, e := range errors {
 		prefix := ""
 		if s := e.Ref.String(); s != "" {
-			prefix = fmt.Sprintf("%s: ", s)
+			prefix = fmt.Sprintf("%s: ", escapeTextControls(s))
 		}
-		_, _ = buf.WriteString(fmt.Sprintf("  %s%s\n", prefix, e.Message))
+		_, _ = buf.WriteString(fmt.Sprintf("  %s%s\n", prefix, escapeTextControls(e.Message)))
 	}
 }
 
-func prettyChanges(buf io.StringWriter, ref k8s.ObjectRef, changes []result.Change) {
-	_, _ = buf.WriteString(fmt.Sprintf("Diff for object %s\n", ref.String()))
-
-	var t utils.PrettyTable
-	t.AddRow("Path", "Diff")
-
-	for _, c := range changes {
-		t.AddRow(c.JsonPath, c.UnifiedDiff)
+func prettyChanges(buf io.Writer, ref k8s.ObjectRef, changes []result.Change, color bool) {
+	heading := lipgloss.NewStyle()
+	path := lipgloss.NewStyle().PaddingLeft(2)
+	line := lipgloss.NewStyle().PaddingLeft(4).TabWidth(-1)
+	added, removed, hunk := line, line, line
+	if color {
+		heading = heading.Bold(true)
+		path = path.Bold(true)
+		added = line.Foreground(lipgloss.Green)
+		removed = line.Foreground(lipgloss.Red)
+		hunk = line.Foreground(lipgloss.Cyan)
 	}
-	s := t.Render([]int{60})
-	_, _ = buf.WriteString(s)
+
+	_, _ = fmt.Fprintln(buf, heading.Render("Diff for object "+escapeTextControls(ref.String())))
+	for _, c := range changes {
+		_, _ = fmt.Fprintln(buf, path.Render(escapeTextControls(c.JsonPath)))
+		if c.UnifiedDiff == "" {
+			continue
+		}
+		// Keep unified diff lines intact instead of wrapping them inside table
+		// cells. The terminal can wrap them visually without changing the text.
+		for text := range strings.SplitSeq(strings.TrimSuffix(c.UnifiedDiff, "\n"), "\n") {
+			style := line
+			switch {
+			case strings.HasPrefix(text, "+"):
+				style = added
+			case strings.HasPrefix(text, "-"):
+				style = removed
+			case strings.HasPrefix(text, "@@"):
+				style = hunk
+			}
+			_, _ = fmt.Fprintln(buf, style.Render(escapeTextControls(text)))
+		}
+	}
+}
+
+// Display controls from object data as text, not as terminal instructions.
+// In particular, an escape sequence in a diff should be visible as a change.
+func escapeTextControls(s string) string {
+	var out strings.Builder
+	start := 0
+	for i, r := range s {
+		if r == '\t' || r == '\n' || !unicode.IsControl(r) {
+			continue
+		}
+		out.WriteString(s[start:i])
+		quoted := strconv.QuoteRune(r)
+		out.WriteString(quoted[1 : len(quoted)-1])
+		start = i + utf8.RuneLen(r)
+	}
+	if start == 0 {
+		return s
+	}
+	out.WriteString(s[start:])
+	return out.String()
 }
 
 func formatCommandResultYaml(cr *result.CommandResult) (string, error) {
@@ -129,10 +176,10 @@ func formatCommandResultYaml(cr *result.CommandResult) (string, error) {
 	return b, nil
 }
 
-func formatCommandResult(cr *result.CommandResult, format string, short bool) (string, error) {
+func formatCommandResult(cr *result.CommandResult, format string, short, color bool) (string, error) {
 	switch format {
 	case "text":
-		return formatCommandResultText(cr, short), nil
+		return formatCommandResultText(cr, short, color), nil
 	case "yaml":
 		return formatCommandResultYaml(cr)
 	default:
@@ -140,15 +187,16 @@ func formatCommandResult(cr *result.CommandResult, format string, short bool) (s
 	}
 }
 
-func prettyValidationResults(buf io.StringWriter, results []result.ValidateResultEntry) {
-	var t utils.PrettyTable
-	t.AddRow("Object", "Message")
-
+func prettyValidationResults(buf io.Writer, results []result.ValidateResultEntry) {
+	t := table.New().
+		Headers("Object", "Message").
+		Border(lipgloss.ASCIIBorder()).BorderRow(true).
+		Width(max(20, term.GetWidth())).FitContent().
+		StyleFunc(func(_, _ int) lipgloss.Style { return lipgloss.NewStyle().Padding(0, 1) })
 	for _, e := range results {
-		t.AddRow(e.Ref.String(), e.Message)
+		t.Row(escapeTextControls(e.Ref.String()), escapeTextControls(e.Message))
 	}
-	s := t.Render([]int{60})
-	_, _ = buf.WriteString(s)
+	_, _ = fmt.Fprintln(buf, t.Render())
 }
 
 func formatValidateResultText(vr *result.ValidateResult) string {
@@ -197,10 +245,13 @@ func formatValidateResult(vr *result.ValidateResult, format string) (string, err
 	}
 }
 
-func outputHelper(ctx context.Context, output []string, cb func(format string) (string, error)) error {
+func outputHelper(ctx context.Context, output []string, cb func(format string, color bool) (string, error)) error {
 	if len(output) == 0 {
 		output = []string{"text"}
 	}
+	stdout, _ := getStdStreams(ctx)
+	flags, _ := ctx.Value(cobraGlobalFlagsKey{}).(*GlobalFlags)
+	stdoutColor := colorEnabled(stdout, flags != nil && flags.NoColor)
 	for _, o := range output {
 		s := strings.SplitN(o, "=", 2)
 		format := s[0]
@@ -208,7 +259,8 @@ func outputHelper(ctx context.Context, output []string, cb func(format string) (
 		if len(s) > 1 {
 			path = &s[1]
 		}
-		r, err := cb(format)
+		color := format == "text" && stdoutColor && (path == nil || *path == "-")
+		r, err := cb(format, color)
 		if err != nil {
 			return err
 		}
@@ -268,8 +320,8 @@ func outputCommandResult(ctx context.Context, cmdCtx *commandCtx, flags args.Out
 
 func outputCommandResult2(ctx context.Context, flags args.OutputFormatFlags, cr *result.CommandResult) error {
 	status.Flush(ctx)
-	err := outputHelper(ctx, flags.OutputFormat, func(format string) (string, error) {
-		return formatCommandResult(cr, format, flags.ShortOutput)
+	err := outputHelper(ctx, flags.OutputFormat, func(format string, color bool) (string, error) {
+		return formatCommandResult(cr, format, flags.ShortOutput, color)
 	})
 	status.Flush(ctx)
 	return err
@@ -284,7 +336,7 @@ func outputValidateResult(ctx context.Context, cmdCtx *commandCtx, output []stri
 func outputValidateResult2(ctx context.Context, output []string, vr *result.ValidateResult) error {
 	status.Flush(ctx)
 
-	err := outputHelper(ctx, output, func(format string) (string, error) {
+	err := outputHelper(ctx, output, func(format string, _ bool) (string, error) {
 		return formatValidateResult(vr, format)
 	})
 	status.Flush(ctx)
@@ -316,7 +368,7 @@ func outputYamlResult(ctx context.Context, output []string, result interface{}, 
 }
 
 func outputResult(ctx context.Context, f *string, result string) error {
-	// make sure there is no pending render of a status line
+	// Deliver pending status records before publishing the command result.
 	status.Flush(ctx)
 
 	var w io.Writer
