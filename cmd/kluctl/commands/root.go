@@ -27,6 +27,8 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	go_container_logs "github.com/google/go-containerregistry/pkg/logs"
 	"github.com/google/gops/agent"
 	status2 "github.com/kluctl/kluctl/lib/status"
@@ -39,8 +41,6 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/utils"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/kluctl/kluctl/v2/pkg/version"
-	"github.com/mattn/go-colorable"
-	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"k8s.io/klog/v2"
@@ -100,18 +100,15 @@ var flagGroups = []groupInfo{
 
 var origStderr = os.Stderr
 
-// we must determine isTerminal before we override os.Stderr
-var isTerminal = isatty.IsTerminal(os.Stderr.Fd())
-
 func initStatusHandlerAndPrompts(ctx context.Context, debug bool, noColor bool) context.Context {
 	var sh status2.StatusHandler
 	var pp prompts.PromptProvider
-	if !debug && isTerminal {
-		sh = status2.NewMultiLineStatusHandler(ctx, origStderr, isTerminal && !noColor, false)
+	if !debug && isTerminalOutput(origStderr) {
+		sh = status2.NewMultiLineStatusHandler(ctx, origStderr, colorEnabled(origStderr, noColor), false)
 		pp = &prompts.StatusAndStdinPromptProvider{}
 	} else {
 		sh = status2.NewSimpleStatusHandler(func(level status2.Level, message string) {
-			_, _ = fmt.Fprintf(origStderr, "%s\n", message)
+			_, _ = fmt.Fprintln(origStderr, ansi.Strip(message))
 		}, debug)
 		pp = &prompts.SimplePromptProvider{Out: origStderr}
 	}
@@ -258,7 +255,8 @@ func initViper() {
 }
 
 func Main() {
-	colorable.EnableColorsStdout(nil)
+	lipgloss.EnableLegacyWindowsANSI(os.Stdout)
+	lipgloss.EnableLegacyWindowsANSI(origStderr)
 	ctx := context.Background()
 
 	didSetupStatusHandler := false

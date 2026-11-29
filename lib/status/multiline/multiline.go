@@ -1,14 +1,13 @@
 package multiline
 
 import (
-	"fmt"
-	"github.com/acarl005/stripansi"
-	"github.com/kluctl/kluctl/lib/term"
-	"github.com/mattn/go-runewidth"
 	"io"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 )
 
 type MultiLinePrinter struct {
@@ -16,12 +15,15 @@ type MultiLinePrinter struct {
 	lines    []*Line
 
 	w         io.Writer
-	prevLines []string
+	size      func() (width, height int)
+	prevFrame string
+	prevWidth int
+	stopped   bool
 
-	ticker *time.Ticker
-	tdone  chan bool
-
-	mutex sync.Mutex
+	stop     chan struct{}
+	done     chan struct{}
+	stopOnce sync.Once
+	mutex    sync.Mutex
 }
 
 type LineFunc func() string
@@ -33,32 +35,40 @@ type Line struct {
 
 func (ml *MultiLinePrinter) Start(w io.Writer) {
 	ml.w = w
-
-	ml.ticker = time.NewTicker(100 * time.Millisecond)
-	ml.tdone = make(chan bool)
+	ml.size = func() (int, int) {
+		if f, ok := w.(interface{ Fd() uintptr }); ok {
+			if width, height, err := term.GetSize(f.Fd()); err == nil && width > 0 && height > 0 {
+				return width, height
+			}
+		}
+		return 80, 24
+	}
+	ml.stop = make(chan struct{})
+	ml.done = make(chan struct{})
 
 	go ml.loop()
 }
 
 func (ml *MultiLinePrinter) Stop() {
-	ml.Flush()
-	ml.tdone <- true
-	<-ml.tdone
+	ml.stopOnce.Do(func() { close(ml.stop) })
+	<-ml.done
 }
 
 func (ml *MultiLinePrinter) loop() {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	defer close(ml.done)
+
 	for {
 		select {
-		case <-ml.ticker.C:
-			if ml.ticker != nil {
-				ml.Flush()
-			}
-		case <-ml.tdone:
+		case <-ticker.C:
+			ml.Flush()
+		case <-ml.stop:
 			ml.mutex.Lock()
-			ml.ticker.Stop()
-			ml.ticker = nil
+			ml.stopped = true
+			ml.flush()
+			ml.lines = nil
 			ml.mutex.Unlock()
-			close(ml.tdone)
 			return
 		}
 	}
@@ -67,45 +77,57 @@ func (ml *MultiLinePrinter) loop() {
 func (ml *MultiLinePrinter) Flush() {
 	ml.mutex.Lock()
 	defer ml.mutex.Unlock()
-
-	tw := term.GetWidth()
-
-	// Count the number of lines that need to be cleared. We need to take wrapping into account as well
-	prevTotalLines := 0
-	for _, line := range ml.prevLines {
-		for _, sl := range strings.Split(line, "\n") {
-			prevTotalLines += ml.countWrappedLines(sl, tw)
-		}
-	}
-	if prevTotalLines > 0 {
-		ml.clearLines(prevTotalLines)
-	}
-
-	if len(ml.topLines) != 0 {
-		for _, l := range ml.topLines {
-			_, _ = fmt.Fprintf(ml.w, "%s\n", l.s())
-		}
-		ml.topLines = nil
-	}
-
-	ml.prevLines = nil
-	for _, l := range ml.lines {
-		s := l.s()
-		ml.prevLines = append(ml.prevLines, s)
-		_, _ = fmt.Fprintf(ml.w, "%s\n", s)
-	}
+	ml.flush()
 }
 
-func (ml *MultiLinePrinter) countWrappedLines(s string, tw int) int {
-	s = stripansi.Strip(s)
-	w := runewidth.StringWidth(s)
-	cnt := 1
-	for w > tw {
-		cnt++
-		s = s[tw:]
-		w = runewidth.StringWidth(s)
+var liveText = strings.NewReplacer("\r", "", "\t", "    ")
+
+// flush redraws the live frame below any new permanent lines in one write.
+// The caller must hold ml.mutex.
+func (ml *MultiLinePrinter) flush() {
+	if len(ml.topLines) == 0 && len(ml.lines) == 0 && ml.prevFrame == "" {
+		return
 	}
-	return cnt
+
+	width, height := ml.size()
+	maxRows := height - 1 // One row is reserved for the cursor below the frame.
+	frame := ""
+	if !ml.stopped && len(ml.lines) > 0 && width > 1 && maxRows > 0 {
+		var rows []string
+		for _, l := range ml.lines {
+			wrap := ansi.Hardwrap(liveText.Replace(l.s()), width, true)
+			rows = append(rows, strings.Split(wrap, "\n")...)
+		}
+		// Keep the most recent tasks (including prompts) visible on small screens.
+		frame = strings.Join(rows[max(0, len(rows)-maxRows):], "\n")
+	}
+	if len(ml.topLines) == 0 && frame == ml.prevFrame && width == ml.prevWidth {
+		return
+	}
+
+	var out strings.Builder
+	if ml.prevFrame != "" {
+		prev := ml.prevFrame
+		if width < ml.prevWidth {
+			// The terminal may have reflowed the previous frame on resize.
+			prev = ansi.Hardwrap(prev, width, true)
+		}
+		rows := min(maxRows, strings.Count(prev, "\n")+1)
+		out.WriteString(strings.Repeat(ansi.CursorPreviousLine(1)+ansi.EraseEntireLine, rows))
+	}
+	for _, l := range ml.topLines {
+		out.WriteString(l.s())
+		out.WriteByte('\n')
+	}
+	ml.topLines = nil
+	ml.prevFrame, ml.prevWidth = frame, width
+	if frame != "" {
+		out.WriteString(frame)
+		out.WriteByte('\n')
+	}
+	if out.Len() != 0 {
+		_, _ = io.WriteString(ml.w, out.String())
+	}
 }
 
 func (ml *MultiLinePrinter) NewTopLine(s LineFunc) {

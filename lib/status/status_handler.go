@@ -2,44 +2,39 @@ package status
 
 import (
 	"context"
-	"fmt"
-	multiline2 "github.com/kluctl/kluctl/lib/status/multiline"
 	"io"
 	"sync"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/kluctl/kluctl/lib/status/multiline"
 )
 
 type MultiLineStatusHandler struct {
-	ctx         context.Context
-	out         io.Writer
 	enableColor bool
 	trace       bool
 
-	ml *multiline2.MultiLinePrinter
+	ml multiline.MultiLinePrinter
 }
 
 type statusLine struct {
 	slh *MultiLineStatusHandler
-	l   *multiline2.Line
+	l   *multiline.Line
 
-	current int
-	total   int
-	message string
-
-	barOverride string
+	current  int
+	total    int
+	message  string
+	prefix   string
+	finished bool
 
 	mutex sync.Mutex
 }
 
-func NewMultiLineStatusHandler(ctx context.Context, out io.Writer, enableColor bool, trace bool) *MultiLineStatusHandler {
+func NewMultiLineStatusHandler(_ context.Context, out io.Writer, enableColor bool, trace bool) *MultiLineStatusHandler {
 	sh := &MultiLineStatusHandler{
-		ctx:         ctx,
-		out:         out,
 		enableColor: enableColor,
 		trace:       trace,
 	}
-
-	sh.start()
-
+	sh.ml.Start(out)
 	return sh
 }
 
@@ -55,85 +50,52 @@ func (s *MultiLineStatusHandler) SetTrace(trace bool) {
 	s.trace = trace
 }
 
-func (s *MultiLineStatusHandler) start() {
-	s.ml = &multiline2.MultiLinePrinter{}
-	s.ml.Start(s.out)
-}
-
 func (s *MultiLineStatusHandler) Stop() {
 	s.ml.Stop()
 }
 
 func (s *MultiLineStatusHandler) StartStatus(level Level, total int, message string) StatusLine {
-	return s.startStatus(level, total, message, "")
-}
-
-func (s *MultiLineStatusHandler) startStatus(level Level, total int, message string, barOverride string) *statusLine {
 	sl := &statusLine{
-		slh:         s,
-		total:       total,
-		message:     message,
-		barOverride: barOverride,
+		slh:     s,
+		total:   total,
+		message: ansi.Strip(message),
 	}
-
 	if level != LevelProgress {
-		sl.barOverride = s.levelPrefix(level)
+		sl.prefix = s.levelPrefix(level)
 	}
-
-	sl.l = sl.slh.ml.NewLine(sl.lineFunc)
-
+	sl.l = s.ml.NewLine(sl.lineFunc)
 	return sl
 }
 
-func (s *MultiLineStatusHandler) withColor(c string, txt string) string {
+func (s *MultiLineStatusHandler) withColor(c ansi.BasicColor, text string) string {
 	if !s.enableColor {
-		return txt
+		return text
 	}
-	switch c {
-	case "red":
-		c = "\x1b[31m"
-	case "green":
-		c = "\x1b[32m"
-	case "yellow":
-		c = "\x1b[33m"
-	}
-	return fmt.Sprintf("%s%s\x1b[0m", c, txt)
-}
-
-func (s *MultiLineStatusHandler) printLine(message string, barOverride string, doFlush bool) {
-	s.ml.NewTopLine(func() string {
-		return fmt.Sprintf("%s %s", barOverride, message)
-	})
-	if doFlush {
-		s.Flush()
-	}
+	return ansi.NewStyle().ForegroundColor(c).Styled(text)
 }
 
 func (s *MultiLineStatusHandler) levelPrefix(level Level) string {
-	var o string
 	switch level {
-	case LevelTrace:
-		fallthrough
-	case LevelInfo:
-		o = s.withColor("green", "ⓘ")
+	case LevelTrace, LevelInfo:
+		return s.withColor(ansi.Green, "ⓘ")
 	case LevelWarning:
-		o = s.withColor("yellow", "⚠")
+		return s.withColor(ansi.Yellow, "⚠")
 	case LevelError:
-		o = s.withColor("red", "✗")
+		return s.withColor(ansi.Red, "✗")
 	case LevelPrompt:
-		o = s.withColor("yellow", "?")
+		return s.withColor(ansi.Yellow, "?")
 	default:
-		o = s.withColor("yellow", "¿")
+		return s.withColor(ansi.Yellow, "¿")
 	}
-	return o
 }
 
 func (s *MultiLineStatusHandler) Message(level Level, message string) {
 	if level == LevelTrace && !s.trace {
 		return
 	}
-	o := s.levelPrefix(level)
-	s.printLine(message, o, true)
+	line := s.levelPrefix(level) + " " + ansi.Strip(message)
+	s.ml.NewTopLine(func() string { return line })
+	s.Flush()
 }
 
 func (s *MultiLineStatusHandler) MessageFallback(level Level, message string) {
@@ -144,12 +106,11 @@ func (sl *statusLine) lineFunc() string {
 	sl.mutex.Lock()
 	defer sl.mutex.Unlock()
 
-	if sl.barOverride != "" {
-		return fmt.Sprintf("%s %s", sl.barOverride, sl.message)
+	prefix := sl.prefix
+	if prefix == "" {
+		prefix = multiline.Spinner()
 	}
-
-	s := multiline2.Spinner()
-	return fmt.Sprintf("%s %s", s, sl.message)
+	return prefix + " " + sl.message
 }
 
 func (sl *statusLine) SetTotal(total int) {
@@ -169,12 +130,19 @@ func (sl *statusLine) Increment() {
 func (sl *statusLine) Update(message string) {
 	sl.mutex.Lock()
 	defer sl.mutex.Unlock()
-	sl.message = message
+	if !sl.finished {
+		sl.message = ansi.Strip(message)
+	}
 }
 
-func (sl *statusLine) end(barOverride string) {
+func (sl *statusLine) end(prefix string) {
 	sl.mutex.Lock()
-	sl.barOverride = barOverride
+	if sl.finished {
+		sl.mutex.Unlock()
+		return
+	}
+	sl.finished = true
+	sl.prefix = prefix
 	sl.current = sl.total
 	sl.mutex.Unlock()
 
@@ -184,10 +152,10 @@ func (sl *statusLine) end(barOverride string) {
 func (sl *statusLine) End(result EndResult) {
 	switch result {
 	case EndSuccess:
-		sl.end(sl.slh.withColor("green", "✓"))
+		sl.end(sl.slh.withColor(ansi.Green, "✓"))
 	case EndWarning:
-		sl.end(sl.slh.withColor("yellow", "⚠"))
+		sl.end(sl.slh.withColor(ansi.Yellow, "⚠"))
 	case EndError:
-		sl.end(sl.slh.withColor("red", "✗"))
+		sl.end(sl.slh.withColor(ansi.Red, "✗"))
 	}
 }
