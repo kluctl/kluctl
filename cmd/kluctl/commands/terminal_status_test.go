@@ -34,7 +34,8 @@ func TestTerminalStatusBeforeDiff(t *testing.T) {
 		recording <- string(out)
 	}()
 
-	_, err = io.WriteString(tty, "previous output\n")
+	// Start the renderer at the bottom of a terminal with existing scrollback.
+	_, err = io.WriteString(tty, strings.Repeat("existing shell output\n", height)+"previous output\n")
 	require.NoError(t, err)
 	ctx, logger := initStatusHandlerAndPrompts(t.Context(), tty, false, false)
 	handler := status.FromContext(ctx)
@@ -44,6 +45,11 @@ func TestTerminalStatusBeforeDiff(t *testing.T) {
 	a := status.Start(ctx, "task A working")
 	b := status.Start(ctx, "task B working")
 	logger.Warn("registry warning\nadditional details")
+	status.Flush(ctx)
+	_, err = getStdout(ctx).WriteString("stdout while both tasks are active\n")
+	require.NoError(t, err)
+	logger.Info("status resumed")
+
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		a.Update("task A done")
@@ -55,6 +61,9 @@ func TestTerminalStatusBeforeDiff(t *testing.T) {
 	})
 	wg.Wait()
 
+	// An unfinished status should disappear on Stop, without affecting the
+	// result written on the same terminal before Stop.
+	status.Start(ctx, "unfinished task")
 	require.NoError(t, outputCommandResult2(ctx, args.OutputFormatFlags{}, commandResultWithDiff("-old\n+new\n")))
 	handler.Stop()
 	require.NoError(t, tty.Close())
@@ -72,10 +81,14 @@ func TestTerminalStatusBeforeDiff(t *testing.T) {
 	_, err = io.WriteString(emulator, raw)
 	require.NoError(t, err)
 	visible := emulator.String()
-	require.True(t, strings.HasPrefix(visible, "previous output\nWARN  registry warning\nadditional details\n"), visible)
-	require.Contains(t, ansi.Strip(raw), "task A working")
-	require.Contains(t, ansi.Strip(raw), "task B working")
+	require.Contains(t, visible, "previous output\nWARN  registry warning\nadditional details\n"+
+		"stdout while both tasks are active\nINFO  status resumed\n")
+	require.GreaterOrEqual(t, strings.Count(ansi.Strip(raw), "task A working"), 2, "the active view should resume after stdout")
+	require.GreaterOrEqual(t, strings.Count(ansi.Strip(raw), "task B working"), 2, "the active view should resume after stdout")
 	require.NotContains(t, visible, "working")
+	require.NotContains(t, visible, "unfinished task")
+	require.NotContains(t, raw, ansi.SetModeAltScreenSaveCursor)
+	require.NotContains(t, raw, ansi.SetModeBracketedPaste)
 	for _, completed := range []string{"✓ task A done", "✓ task B done"} {
 		require.Equal(t, 1, strings.Count(visible, completed), visible)
 		require.Less(t, strings.Index(visible, completed), strings.Index(visible, "Diff for object"), visible)

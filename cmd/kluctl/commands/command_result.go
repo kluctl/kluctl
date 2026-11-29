@@ -368,7 +368,7 @@ func outputYamlResult(ctx context.Context, output []string, result interface{}, 
 }
 
 func outputResult(ctx context.Context, f *string, result string) error {
-	// make sure there is no pending render of a status line
+	// Deliver pending status records before publishing the command result.
 	status.Flush(ctx)
 
 	var w io.Writer

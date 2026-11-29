@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	charmlog "charm.land/log/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/go-logr/logr"
 	"github.com/kluctl/kluctl/lib/status"
 	"github.com/stretchr/testify/require"
@@ -25,24 +24,6 @@ func TestCLILoggerPlain(t *testing.T) {
 
 	require.Equal(t, "WARN  registry warning\nINFO  connected target=test\n"+
 		"ERROR E0102 12:34:56.000000     42 client.go:5] cannot connect\n", out.String())
-}
-
-func TestCLILoggerWritesAboveLiveStatus(t *testing.T) {
-	var out bytes.Buffer
-	live := status.NewMultiLineStatusHandler(t.Context(), &out, true, false)
-	t.Cleanup(live.Stop)
-	line := live.StartStatus(status.LevelPrompt, 1, "continue?")
-	live.Flush()
-
-	logger := newCLILogger(live, true, false)
-	logger.Warn("registry warning\nmore details")
-	line.End(status.EndSuccess)
-	live.Stop()
-
-	got := out.String()
-	require.Contains(t, got, ansi.CursorPreviousLine(1)+ansi.EraseEntireLine)
-	require.Contains(t, ansi.Strip(got), "WARN  registry warning\nmore details\n? continue?\n")
-	require.Contains(t, ansi.Strip(got), "✓ continue?\n")
 }
 
 func TestCLIStatusRedirected(t *testing.T) {
