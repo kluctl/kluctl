@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/charmbracelet/x/ansi"
@@ -93,8 +94,20 @@ func (s *MultiLineStatusHandler) Message(level Level, message string) {
 	if level == LevelTrace && !s.trace {
 		return
 	}
-	line := s.levelPrefix(level) + " " + ansi.Strip(message)
-	s.ml.NewTopLine(func() string { return line })
+	s.print(s.levelPrefix(level) + " " + ansi.Strip(message))
+}
+
+// Write prints a formatted log record above the live statuses. Each write is
+// a complete record, which may contain multiple lines.
+func (s *MultiLineStatusHandler) Write(p []byte) (int, error) {
+	if len(p) != 0 {
+		s.print(strings.TrimSuffix(string(p), "\n"))
+	}
+	return len(p), nil
+}
+
+func (s *MultiLineStatusHandler) print(message string) {
+	s.ml.NewTopLine(func() string { return message })
 	s.Flush()
 }
 

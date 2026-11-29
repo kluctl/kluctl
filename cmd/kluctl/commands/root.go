@@ -18,8 +18,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,22 +26,19 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	charmlog "charm.land/log/v2"
+	"github.com/Masterminds/semver/v3"
 	"github.com/charmbracelet/x/ansi"
-	go_container_logs "github.com/google/go-containerregistry/pkg/logs"
 	"github.com/google/gops/agent"
 	status2 "github.com/kluctl/kluctl/lib/status"
 	"github.com/kluctl/kluctl/lib/yaml"
 	"github.com/kluctl/kluctl/v2/pkg/prompts"
-	flag "github.com/spf13/pflag"
-	ctrl "sigs.k8s.io/controller-runtime"
-
-	"github.com/Masterminds/semver/v3"
 	"github.com/kluctl/kluctl/v2/pkg/utils"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/kluctl/kluctl/v2/pkg/version"
 	"github.com/spf13/cobra"
+	flag "github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"k8s.io/klog/v2"
 )
 
 const latestReleaseUrl = "https://api.github.com/repos/kluctl/kluctl/releases/latest"
@@ -100,52 +95,36 @@ var flagGroups = []groupInfo{
 
 var origStderr = os.Stderr
 
-func initStatusHandlerAndPrompts(ctx context.Context, debug bool, noColor bool) context.Context {
+func initStatusHandlerAndPrompts(ctx context.Context, out *os.File, debug, noColor bool) (context.Context, *charmlog.Logger) {
 	var sh status2.StatusHandler
 	var pp prompts.PromptProvider
-	if !debug && isTerminalOutput(origStderr) {
-		sh = status2.NewMultiLineStatusHandler(ctx, origStderr, colorEnabled(origStderr, noColor), false)
+	var logger *charmlog.Logger
+	if !debug && isTerminalOutput(out) {
+		color := colorEnabled(out, noColor)
+		live := status2.NewMultiLineStatusHandler(ctx, out, color, false)
+		sh = live
+		logger = newCLILogger(live, color, false)
 		pp = &prompts.StatusAndStdinPromptProvider{}
 	} else {
+		logger = newCLILogger(out, false, debug)
 		sh = status2.NewSimpleStatusHandler(func(level status2.Level, message string) {
-			_, _ = fmt.Fprintln(origStderr, ansi.Strip(message))
+			message = ansi.Strip(message)
+			switch level {
+			case status2.LevelTrace:
+				logger.Debug(message)
+			case status2.LevelWarning:
+				logger.Warn(message)
+			case status2.LevelError:
+				logger.Error(message)
+			default:
+				_, _ = fmt.Fprintln(out, message)
+			}
 		}, debug)
-		pp = &prompts.SimplePromptProvider{Out: origStderr}
+		pp = &prompts.SimplePromptProvider{Out: out}
 	}
 	ctx = status2.NewContext(ctx, sh)
 	ctx = prompts.NewContext(ctx, pp)
-
-	return ctx
-}
-
-func redirectLogsAndStderr(ctx context.Context) {
-	f := func(line string) {
-		status2.Info(ctx, line)
-	}
-
-	lr1 := status2.NewLineRedirector(f)
-	lr2 := status2.NewLineRedirector(f)
-
-	klog.LogToStderr(false)
-	klog.SetOutput(lr1)
-	log.SetOutput(lr2)
-	ctrl.SetLogger(klog.NewKlogr())
-
-	go_container_logs.Warn.SetOutput(status2.NewLineRedirector(func(line string) {
-		status2.Warning(ctx, line)
-	}))
-
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		panic(err)
-	}
-
-	go func() {
-		x := status2.NewLineRedirector(f)
-		_, _ = io.Copy(x, pr)
-	}()
-
-	os.Stderr = pw
+	return ctx, logger
 }
 
 func setupGops(flags *GlobalFlags) error {
@@ -260,6 +239,7 @@ func Main() {
 	ctx := context.Background()
 
 	didSetupStatusHandler := false
+	var stopLogging func()
 
 	err := Execute(ctx, os.Args[1:], func(ctxIn context.Context) (context.Context, error) {
 		cmd := getCobraCommand(ctxIn)
@@ -274,11 +254,15 @@ func Main() {
 			return ctx, err
 		}
 
-		ctx = initStatusHandlerAndPrompts(ctxIn, flags.Debug, flags.NoColor)
+		ctxWithStatus, logger := initStatusHandlerAndPrompts(ctxIn, origStderr, flags.Debug, flags.NoColor)
+		ctx = ctxWithStatus
 		didSetupStatusHandler = true
 
 		if cmd.Parent() == nil || (cmd.Name() != "run" && cmd.Parent().Name() != "controller") {
-			redirectLogsAndStderr(ctx)
+			stopLogging, err = redirectLogsAndStderr(logger)
+			if err != nil {
+				return ctx, err
+			}
 		}
 
 		if !flags.NoUpdateCheck {
@@ -293,6 +277,10 @@ func Main() {
 		pprof.StopCPUProfile()
 		_ = cpuProfileFile.Close()
 		cpuProfileFile = nil
+	}
+
+	if stopLogging != nil {
+		stopLogging()
 	}
 
 	if err != nil {
