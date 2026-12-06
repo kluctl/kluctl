@@ -64,16 +64,12 @@ func formatCommandResultText(cr *result.CommandResult, short, color bool) string
 	}
 
 	if len(newObjects) != 0 {
-		buf.WriteString("\nNew objects:\n")
+		prettySectionHeading(buf, "New objects:", color)
 		prettyObjectRefs(buf, newObjects)
 	}
 	if len(movedObjects) != 0 {
 		slices.SortStableFunc(movedObjects, func(a, b movedObject) int { return strings.Compare(a.ref, b.ref) })
-		heading := lipgloss.NewStyle()
-		if color {
-			heading = heading.Bold(true).Foreground(lipgloss.Cyan)
-		}
-		fmt.Fprintf(buf, "\n%s\n", heading.Render("Moved/adopted resources:"))
+		prettySectionHeading(buf, "Moved/adopted resources:", color)
 		for _, o := range movedObjects {
 			fmt.Fprintf(buf, "  %s\n", escapeTextControls(o.ref))
 			if !short {
@@ -83,7 +79,7 @@ func formatCommandResultText(cr *result.CommandResult, short, color bool) string
 	}
 
 	if len(changedObjects) != 0 {
-		buf.WriteString("\nChanged objects:\n")
+		prettySectionHeading(buf, "Changed objects:", color)
 		prettyObjectRefs(buf, changedObjects)
 
 		for _, o := range fieldDiffs {
@@ -93,30 +89,46 @@ func formatCommandResultText(cr *result.CommandResult, short, color bool) string
 	}
 
 	if len(deletedObjects) != 0 {
-		buf.WriteString("\nDeleted objects:\n")
+		prettySectionHeading(buf, "Deleted objects:", color)
 		prettyObjectRefs(buf, deletedObjects)
 	}
 
 	if len(appliedHookObjects) != 0 {
-		buf.WriteString("\nApplied hooks:\n")
+		prettySectionHeading(buf, "Applied hooks:", color)
 		prettyObjectRefs(buf, appliedHookObjects)
 	}
 	if len(orphanObjects) != 0 {
-		buf.WriteString("\nOrphan objects:\n")
+		prettySectionHeading(buf, "Orphan objects:", color)
 		prettyObjectRefs(buf, orphanObjects)
 	}
 
 	if len(cr.Warnings) != 0 {
-		buf.WriteString("\nWarnings:\n")
+		prettySectionHeading(buf, "Warnings:", color)
 		prettyErrors(buf, cr.Warnings)
 	}
 
 	if len(cr.Errors) != 0 {
-		buf.WriteString("\nErrors:\n")
+		prettySectionHeading(buf, "Errors:", color)
 		prettyErrors(buf, cr.Errors)
 	}
 
 	return buf.String()
+}
+
+func prettySectionHeading(w io.Writer, heading string, colored bool) {
+	if colored {
+		style := lipgloss.NewStyle().Bold(true)
+		switch heading {
+		case "Warnings:":
+			style = style.Foreground(lipgloss.Color("208")) // ANSI 256 orange.
+		case "Errors:":
+			style = style.Foreground(lipgloss.Red)
+		default:
+			style = style.Foreground(lipgloss.Cyan)
+		}
+		heading = style.Render(heading)
+	}
+	fmt.Fprintf(w, "\n%s\n", heading)
 }
 
 func prettyObjectMetadata(buf io.Writer, metadata objectMetadataChanges, color bool) {

@@ -38,7 +38,33 @@ func TestCommandResultTextDiff(t *testing.T) {
 	require.Contains(t, colored, "\x1b[31m-old value")
 	require.Contains(t, colored, "\x1b[32m+"+long)
 	require.Contains(t, colored, "\x1b[36m@@")
-	require.Equal(t, "\nChanged objects:\n  default/ConfigMap/app\n", formatCommandResultText(cr, true, true))
+	require.Equal(t, "\nChanged objects:\n  default/ConfigMap/app\n", ansi.Strip(formatCommandResultText(cr, true, true)))
+}
+
+func TestCommandResultTextSectionHeadings(t *testing.T) {
+	cr := commandResultWithDiff("-old\n+new\n")
+	for _, o := range []result.BaseObject{{New: true}, {Deleted: true}, {Hook: true}, {Orphan: true}} {
+		o.Ref = cr.Objects[0].Ref
+		cr.Objects = append(cr.Objects, result.ResultObject{BaseObject: o})
+	}
+	cr.Warnings = []result.DeploymentError{{Message: "warning message"}}
+	cr.Errors = []result.DeploymentError{{Message: "error message"}}
+
+	plain := formatCommandResultText(cr, true, false)
+	colored := formatCommandResultText(cr, true, true)
+	require.Equal(t, plain, ansi.Strip(colored))
+	require.NotContains(t, plain, "\x1b")
+	for _, heading := range []string{
+		"New objects:",
+		"Changed objects:",
+		"Deleted objects:",
+		"Applied hooks:",
+		"Orphan objects:",
+	} {
+		require.Contains(t, colored, "\x1b[1;36m"+heading)
+	}
+	require.Contains(t, colored, "\x1b[1;38;5;208mWarnings:")
+	require.Contains(t, colored, "\x1b[1;31mErrors:")
 }
 
 func TestCommandResultTextDoesNotEmitObjectControlSequences(t *testing.T) {
