@@ -340,6 +340,8 @@ func (a *ApplyUtil) retryApplyWithConflicts(d *deployment.DeploymentItem, x *uo.
 	r, apiWarnings, err := a.k.ApplyObject(x2, options)
 	a.handleApiWarnings(ref, apiWarnings)
 	if err == nil {
+		// Use the original manifest so conflict resolution does not look like a user omission.
+		a.warnRetainedDataKeys(x, remoteObject, r)
 		a.handleResult(r, hook)
 	} else {
 		a.retryApplyForceReplace(x, hook, remoteObject, err)
@@ -457,6 +459,9 @@ func (a *ApplyUtil) ApplyObject(d *deployment.DeploymentItem, x *uo.Unstructured
 	}
 	a.handleApiWarnings(ref, apiWarnings)
 	if err == nil {
+		if !usesDummyName {
+			a.warnRetainedDataKeys(x, remoteObject, r)
+		}
 		a.handleResult(r, hook)
 	} else if meta.IsNoMatchError(err) {
 		a.HandleError(ref, err)
