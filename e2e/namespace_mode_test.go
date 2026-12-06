@@ -1,0 +1,115 @@
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	porttool "github.com/kluctl/kluctl/v2/e2e/test-utils/port-tool"
+	"github.com/kluctl/kluctl/v2/e2e/test_project"
+	"github.com/kluctl/kluctl/v2/pkg/types/result"
+	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+)
+
+func TestNamespaceModeRoleOnly(t *testing.T) {
+	t.Parallel()
+	k := defaultCluster1
+	p := test_project.NewTestProject(t)
+	ns := p.TestSlug()
+	otherNS := ns + "-other"
+	createNamespace(t, k, ns)
+	createNamespace(t, k, otherNS)
+
+	user, err := k.AddUser(envtest.User{Name: ns}, nil)
+	require.NoError(t, err)
+	rbac := buildSingleNamespaceRbac(ns, ns, nil, []schema.GroupResource{{Resource: "configmaps"}, {Resource: "secrets"}})
+	for _, obj := range rbac {
+		if kind := obj.GetK8sGVK().Kind; kind == "Role" || kind == "RoleBinding" {
+			k.MustApply(t, obj)
+		}
+	}
+	kc, err := user.KubeConfig()
+	require.NoError(t, err)
+	kubeconfig := getKubeconfigTmpFile(t, kc)
+	p.AddExtraArgs("--kubeconfig", kubeconfig)
+	p.UpdateTarget("test", func(target *uo.UnstructuredObject) {
+		require.NoError(t, target.SetNestedField(ns, "discriminator"))
+	})
+
+	addConfigMapDeployment(p, "cm", nil, resourceOpts{name: "workload"})
+	k.MustApply(t, createConfigMapObject(nil, resourceOpts{
+		name: "workload", namespace: otherNS, labels: map[string]string{"kluctl.io/discriminator": ns},
+	}))
+
+	p.KluctlMust(t, "deploy", "-t", "test", "--namespace", ns, "--yes", "--dry-run")
+	assertConfigMapNotExists(t, k, ns, "workload")
+	first, _ := p.KluctlMustCommandResult(t, "deploy", "-t", "test", "--namespace", ns, "--yes", "-oyaml")
+	assertConfigMapExists(t, k, ns, "workload")
+	require.Empty(t, first.ClusterInfo.ClusterId)
+	require.Empty(t, first.Warnings)
+
+	p.DeleteKustomizeDeployment("cm")
+	last, _ := p.KluctlMustCommandResult(t, "prune", "-t", "test", "--namespace", ns, "--yes", "--keep-command-results-count=1", "-oyaml")
+	assertConfigMapNotExists(t, k, ns, "workload")
+	assertConfigMapExists(t, k, otherNS, "workload")
+	var secrets corev1.SecretList
+	require.NoError(t, k.Client.List(t.Context(), &secrets, client.InNamespace(ns), client.HasLabels{"kluctl.io/command-result-id"}))
+	require.Len(t, secrets.Items, 1)
+	require.Equal(t, last.Id, secrets.Items[0].Labels["kluctl.io/command-result-id"])
+
+	// The WebUI runs under the same Role-only credentials and reads the saved result.
+	port := porttool.NextFreePort("127.0.0.1")
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, exe, "webui", "run", "--only-api", "--kubeconfig", kubeconfig, "--namespace", ns,
+		"--host", "127.0.0.1", "--port", fmt.Sprint(port), "--no-update-check")
+	cmd.Env = append(os.Environ(), "CALL_KLUCTL=true")
+	var logs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &logs, &logs
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	})
+
+	hc := &http.Client{Timeout: time.Second}
+	url := fmt.Sprintf("http://127.0.0.1:%d/api/getCommandResult?resultId=%s", port, last.Id)
+	var stored result.CommandResult
+	require.Eventually(t, func() bool {
+		res, err := hc.Get(url)
+		if err != nil {
+			return false
+		}
+		defer res.Body.Close()
+		return res.StatusCode == http.StatusOK && json.NewDecoder(res.Body).Decode(&stored) == nil
+	}, 15*time.Second, 100*time.Millisecond)
+	require.Equal(t, last.Id, stored.Id)
+	require.Empty(t, stored.ClusterInfo.ClusterId)
+	require.NotEmpty(t, stored.TargetKey.ClusterId) // WebUI uses the source connection for grouping, without changing the saved identity.
+
+	addConfigMapDeployment(p, "other", nil, resourceOpts{name: "rejected", namespace: otherNS})
+	_, _, err = p.Kluctl(t, "deploy", "-t", "test", "--namespace", ns, "--yes")
+	require.ErrorContains(t, err, "outside namespace")
+	assertConfigMapNotExists(t, k, otherNS, "rejected")
+
+	p.DeleteKustomizeDeployment("other")
+	p.AddKustomizeDeployment("ns", []test_project.KustomizeResource{{Name: "namespace.yml", Content: createCoreV1Object("Namespace", resourceOpts{name: ns})}}, nil)
+	_, _, err = p.Kluctl(t, "deploy", "-t", "test", "--namespace", ns, "--yes")
+	require.ErrorContains(t, err, "cluster-scoped")
+}

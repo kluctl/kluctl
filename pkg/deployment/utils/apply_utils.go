@@ -364,7 +364,7 @@ func (a *ApplyUtil) ApplyObject(d *deployment.DeploymentItem, x *uo.Unstructured
 	}
 
 	var remoteNamespace *uo.UnstructuredObject
-	if ref.Namespace != "" {
+	if ref.Namespace != "" && a.k.Namespace == "" {
 		var err error
 		remoteNamespace, err = a.ru.GetRemoteNamespace(a.k, ref.Namespace)
 		if err != nil {
@@ -382,7 +382,7 @@ func (a *ApplyUtil) ApplyObject(d *deployment.DeploymentItem, x *uo.Unstructured
 		usesDummyName = true
 		x = x.Clone()
 		x.SetK8sName(utils.RandomizeSuffix(ref.Name, 8, 63))
-	} else if a.o.DryRun && remoteNamespace == nil && ref.Namespace != "" {
+	} else if a.o.DryRun && a.k.Namespace == "" && remoteNamespace == nil && ref.Namespace != "" {
 		if _, ok := a.allNamespaces.Load(ref.Namespace); ok {
 			// The namespace does not really exist, but would have been created if dryRun would be false.
 			// So let's pretend we deploy it to the default namespace with a dummy name
@@ -431,7 +431,7 @@ func (a *ApplyUtil) ApplyObject(d *deployment.DeploymentItem, x *uo.Unstructured
 				a.HandleWarning(ref, fmt.Errorf("the underyling custom resource definition for %s has not been applied yet as Kluctl is running in dry-run mode. It is not guaranteed that the object will actually sucessfully apply", x.GetK8sRef().String()))
 				return
 			}
-		} else {
+		} else if a.k.Namespace == "" {
 			c, tmpErr := a.k.ToClient()
 			if tmpErr != nil {
 				status.Errorf(a.ctx, "Unexpectadly failed to create k8s client: %s", tmpErr.Error())

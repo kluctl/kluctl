@@ -461,6 +461,9 @@ func checkStatusRequiredByScheme(k *k8s.K8sCluster, ref k8s2.ObjectRef) (statusR
 }
 
 func checkStatusRequiredByCRD(ctx context.Context, k *k8s.K8sCluster, ref k8s2.ObjectRef) (statusRequired, error) {
+	if k.Namespace != "" {
+		return statusRequiredUnknown, nil // Fall back to the namespaced status subresource.
+	}
 	s, err := k.GetSchemaForGVK(ref.GroupVersionKind())
 	if err == nil {
 		_, ok, _ := s.GetNestedObject("properties", "status")

@@ -26,6 +26,10 @@ func (s *CommandResultsServer) logsHandler(gctx *gin.Context) {
 		gctx.AbortWithStatus(http.StatusServiceUnavailable)
 		return
 	}
+	if !s.cam.watchesNamespace(args.Namespace) {
+		gctx.AbortWithStatus(http.StatusNotFound)
+		return
+	}
 
 	conn, err := acceptWebsocket(gctx)
 	if err != nil {

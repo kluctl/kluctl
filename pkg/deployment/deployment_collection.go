@@ -262,6 +262,19 @@ func (c *DeploymentCollection) fixNamespaces() error {
 				namespaced = c.ctx.K.IsNamespaced(o.GetK8sRef().GroupVersionKind())
 			}
 
+			if ns := c.ctx.K.Namespace; ns != "" {
+				ref := o.GetK8sRef()
+				if namespaced == nil {
+					return fmt.Errorf("cannot determine scope of %s in namespace mode", ref)
+				}
+				if !*namespaced {
+					return fmt.Errorf("%s is cluster-scoped and cannot be deployed in namespace mode", ref)
+				}
+				if ref.Namespace != "" && ref.Namespace != ns {
+					return fmt.Errorf("%s is outside namespace %q", ref, ns)
+				}
+				def = ns
+			}
 			if namespaced != nil {
 				k8s.FixNamespace(o, *namespaced, def)
 			}
@@ -345,13 +358,18 @@ func (c *DeploymentCollection) Prepare() error {
 	if err != nil {
 		return err
 	}
-	err = c.writeRenderedYamls()
-	if err != nil {
+	if c.ctx.K != nil && c.ctx.K.Namespace != "" {
+		if err := c.fixNamespaces(); err != nil {
+			return err
+		}
+	}
+	if err := c.writeRenderedYamls(); err != nil {
 		return err
 	}
-	err = c.fixNamespaces()
-	if err != nil {
-		return err
+	if c.ctx.K == nil || c.ctx.K.Namespace == "" {
+		if err := c.fixNamespaces(); err != nil {
+			return err
+		}
 	}
 	err = c.collectResultObjects()
 	if err != nil {

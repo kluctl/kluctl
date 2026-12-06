@@ -90,7 +90,8 @@ type TargetFlagsBase struct {
 
 type TargetFlags struct {
 	TargetFlagsBase
-	Context string `group:"project" help:"Overrides the context name specified in the target. If the selected target does not specify a context or the no-name target is used, --context will override the currently active context."`
+	Namespace string `group:"project" short:"n" help:"Restrict Kubernetes operations to this existing namespace."`
+	Context   string `group:"project" help:"Overrides the context name specified in the target. If the selected target does not specify a context or the no-name target is used, --context will override the currently active context."`
 }
 
 type KubeconfigFlags struct {
@@ -98,7 +99,7 @@ type KubeconfigFlags struct {
 }
 
 type CommandResultReadOnlyFlags struct {
-	CommandResultNamespace string `group:"results" help:"Override the namespace to be used when writing command results." default:"kluctl-results"`
+	CommandResultNamespace string `group:"results" help:"Namespace for command results. The default for writes is kluctl-results, or the namespace set by --namespace in deployment commands."`
 }
 
 type CommandResultWriteFlags struct {
