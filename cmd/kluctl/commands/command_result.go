@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -25,8 +26,14 @@ import (
 func formatCommandResultText(cr *result.CommandResult, short, color bool) string {
 	buf := bytes.NewBuffer(nil)
 
+	type movedObject struct {
+		ref      string
+		metadata objectMetadataChanges
+	}
 	var newObjects []k8s.ObjectRef
 	var changedObjects []k8s.ObjectRef
+	var fieldDiffs []result.ChangedObject
+	var movedObjects []movedObject
 	var deletedObjects []k8s.ObjectRef
 	var orphanObjects []k8s.ObjectRef
 	var appliedHookObjects []k8s.ObjectRef
@@ -35,8 +42,15 @@ func formatCommandResultText(cr *result.CommandResult, short, color bool) string
 		if o.New {
 			newObjects = append(newObjects, o.Ref)
 		}
-		if len(o.Changes) != 0 {
+		regular, metadata := groupObjectChanges(o.Changes)
+		if len(regular) != 0 {
 			changedObjects = append(changedObjects, o.Ref)
+			if !short {
+				fieldDiffs = append(fieldDiffs, result.ChangedObject{Ref: o.Ref, Changes: regular})
+			}
+		}
+		if metadata.hasChanges() {
+			movedObjects = append(movedObjects, movedObject{ref: o.Ref.String(), metadata: metadata})
 		}
 		if o.Deleted {
 			deletedObjects = append(deletedObjects, o.Ref)
@@ -50,49 +64,100 @@ func formatCommandResultText(cr *result.CommandResult, short, color bool) string
 	}
 
 	if len(newObjects) != 0 {
-		buf.WriteString("\nNew objects:\n")
+		prettySectionHeading(buf, "New objects:", color)
 		prettyObjectRefs(buf, newObjects)
 	}
-	if len(changedObjects) != 0 {
-		buf.WriteString("\nChanged objects:\n")
-		prettyObjectRefs(buf, changedObjects)
-
-		if !short {
-			for _, o := range cr.Objects {
-				if len(o.Changes) == 0 {
-					continue
-				}
-				buf.WriteByte('\n')
-				prettyChanges(buf, o.Ref, o.Changes, color)
+	if len(movedObjects) != 0 {
+		slices.SortStableFunc(movedObjects, func(a, b movedObject) int { return strings.Compare(a.ref, b.ref) })
+		prettySectionHeading(buf, "Moved/adopted resources:", color)
+		for _, o := range movedObjects {
+			fmt.Fprintf(buf, "  %s\n", escapeTextControls(o.ref))
+			if !short {
+				prettyObjectMetadata(buf, o.metadata, color)
 			}
 		}
 	}
 
+	if len(changedObjects) != 0 {
+		prettySectionHeading(buf, "Changed objects:", color)
+		prettyObjectRefs(buf, changedObjects)
+
+		for _, o := range fieldDiffs {
+			buf.WriteByte('\n')
+			prettyChanges(buf, o.Ref, o.Changes, color)
+		}
+	}
+
 	if len(deletedObjects) != 0 {
-		buf.WriteString("\nDeleted objects:\n")
+		prettySectionHeading(buf, "Deleted objects:", color)
 		prettyObjectRefs(buf, deletedObjects)
 	}
 
 	if len(appliedHookObjects) != 0 {
-		buf.WriteString("\nApplied hooks:\n")
+		prettySectionHeading(buf, "Applied hooks:", color)
 		prettyObjectRefs(buf, appliedHookObjects)
 	}
 	if len(orphanObjects) != 0 {
-		buf.WriteString("\nOrphan objects:\n")
+		prettySectionHeading(buf, "Orphan objects:", color)
 		prettyObjectRefs(buf, orphanObjects)
 	}
 
 	if len(cr.Warnings) != 0 {
-		buf.WriteString("\nWarnings:\n")
+		prettySectionHeading(buf, "Warnings:", color)
 		prettyErrors(buf, cr.Warnings)
 	}
 
 	if len(cr.Errors) != 0 {
-		buf.WriteString("\nErrors:\n")
+		prettySectionHeading(buf, "Errors:", color)
 		prettyErrors(buf, cr.Errors)
 	}
 
 	return buf.String()
+}
+
+func prettySectionHeading(w io.Writer, heading string, colored bool) {
+	if colored {
+		style := lipgloss.NewStyle().Bold(true)
+		switch heading {
+		case "Warnings:":
+			style = style.Foreground(lipgloss.Color("208")) // ANSI 256 orange.
+		case "Errors:":
+			style = style.Foreground(lipgloss.Red)
+		default:
+			style = style.Foreground(lipgloss.Cyan)
+		}
+		heading = style.Render(heading)
+	}
+	fmt.Fprintf(w, "\n%s\n", heading)
+}
+
+func prettyObjectMetadata(buf io.Writer, metadata objectMetadataChanges, color bool) {
+	plain := lipgloss.NewStyle()
+	added, removed, previousDir, nextDir := plain, plain, plain, plain
+	if color {
+		added = plain.Foreground(lipgloss.Green)
+		removed = plain.Foreground(lipgloss.Red)
+		previousDir = plain.Faint(true)
+		nextDir = plain.Bold(true)
+	}
+
+	var tags []string
+	for _, tag := range metadata.removedTags {
+		tags = append(tags, removed.Render("-"+formatMetadataValue(&tag)))
+	}
+	for _, tag := range metadata.addedTags {
+		tags = append(tags, added.Render("+"+formatMetadataValue(&tag)))
+	}
+	if len(tags) > 0 {
+		fmt.Fprintf(buf, "    Tags: %s\n", strings.Join(tags, ", "))
+	}
+	for _, field := range metadata.fields {
+		before, after := formatMetadataValue(field.before), formatMetadataValue(field.after)
+		if field.label == deploymentItemDirLabel {
+			before, after = previousDir.Render(before), nextDir.Render(after)
+		}
+		fmt.Fprintf(buf, "    %s: %s → %s\n", field.label, before, after)
+	}
 }
 
 func prettyObjectRefs(buf io.StringWriter, refs []k8s.ObjectRef) {
