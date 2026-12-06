@@ -247,7 +247,7 @@ func withProjectTargetCommandContext(ctx context.Context, args projectTargetComm
 			if !errors.IsForbidden(err) {
 				return err
 			}
-			status.Warningf(ctx, "Not enough permissions to write to the result store.")
+			status.Warningf(ctx, "Not enough permissions to write to the result store. (run kluctl with \"--debug\" to see which resources were inaccessible)")
 		}
 	}
 
@@ -307,6 +307,8 @@ func buildResultStoreRO(ctx context.Context, restConfig *rest.Config, mapper met
 		return nil, nil
 	}
 
+	restConfig = k8s.WrapConfigWithAccessDeniedLogger(ctx, restConfig)
+
 	c, err := client2.NewWithWatch(restConfig, client2.Options{
 		Mapper: mapper,
 	})
@@ -326,6 +328,8 @@ func buildResultStoreRW(ctx context.Context, restConfig *rest.Config, mapper met
 	if flags == nil || !flags.WriteCommandResult {
 		return nil, nil
 	}
+
+	restConfig = k8s.WrapConfigWithAccessDeniedLogger(ctx, restConfig)
 
 	c, err := client2.NewWithWatch(restConfig, client2.Options{
 		Mapper: mapper,

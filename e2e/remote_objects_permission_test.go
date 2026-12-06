@@ -129,9 +129,13 @@ roleRef:
 
 	p.AddExtraArgs("--kubeconfig", getKubeconfigTmpFile(t, kc))
 
-	stdout, _, err := p.Kluctl(t, "deploy", "--yes", "-t", "test", "--write-command-result=false")
+	stdout, stderr, err := p.Kluctl(t, "deploy", "--yes", "-t", "test", "--write-command-result=false")
 	assert.Error(t, err)
 	assert.Contains(t, stdout, "at least one permission error was encountered while gathering objects by discriminator labels")
+	assert.Contains(t, stdout, `run kluctl with "--debug" to see which resources were inaccessible`)
+	assert.Contains(t, stderr, "[ACCESS DENIED] GET ")
+	assert.Contains(t, stderr, "/api/v1/secrets")
+	assert.Contains(t, stderr, "secrets is forbidden")
 }
 
 func TestNoGetKubeSystemPermissions(t *testing.T) {
@@ -246,6 +250,8 @@ func TestOnlyOneNamespacePermissions(t *testing.T) {
 	assert.NoError(t, err)
 	assertConfigMapExists(t, k, p.TestSlug(), "cm2")
 	assert.Contains(t, stderr, "Not enough permissions to write to the result store.")
+	assert.Contains(t, stderr, `run kluctl with "--debug" to see which resources were inaccessible`)
+	assert.Contains(t, stderr, "[ACCESS DENIED] GET ")
 }
 
 func TestOnlyOneNamespacePrune(t *testing.T) {
