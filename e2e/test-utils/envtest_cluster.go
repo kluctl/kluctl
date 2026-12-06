@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sync"
 	"testing"
 )
@@ -41,12 +40,6 @@ type EnvTestCluster struct {
 	DynamicClient dynamic.Interface
 	Client        client.WithWatch
 	ServerVersion *version.Info
-
-	callbackServer     webhook.Server
-	callbackServerStop context.CancelFunc
-
-	webhookHandlers      []*CallbackHandlerEntry
-	webhookHandlersMutex sync.Mutex
 }
 
 func CreateEnvTestCluster(context string) *EnvTestCluster {
@@ -82,11 +75,6 @@ func (k *EnvTestCluster) Start() (retErr error) {
 
 	_ = kluctlv1.AddToScheme(k.env.Scheme)
 	_ = corev1.AddToScheme(k.env.Scheme)
-
-	err = k.startCallbackServer()
-	if err != nil {
-		return err
-	}
 
 	user, err := k.env.AddUser(envtest.User{Name: "default", Groups: []string{"system:masters"}}, &rest.Config{})
 	if err != nil {
@@ -146,10 +134,6 @@ func (c *EnvTestCluster) Stop() error {
 }
 
 func (c *EnvTestCluster) stopLocked() error {
-	if c.callbackServerStop != nil {
-		c.callbackServerStop()
-		c.callbackServerStop = nil
-	}
 	if !c.started {
 		return nil
 	}
