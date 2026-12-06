@@ -25,6 +25,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/kluctl/kluctl/lib/git/auth"
 	ssh_pool "github.com/kluctl/kluctl/lib/git/ssh-pool"
+	"github.com/kluctl/kluctl/lib/yaml"
 	"github.com/kluctl/kluctl/v2/pkg/k8s"
 	"github.com/kluctl/kluctl/v2/pkg/repocache"
 	"github.com/kluctl/kluctl/v2/pkg/types"
@@ -32,6 +33,7 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/kluctl/kluctl/v2/pkg/vars/sops_test_resources"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -541,6 +543,35 @@ func (s *VarsLoaderTestSuite) TestClusterConfigMap() {
 		assert.Equal(s.T(), int64(42), v)
 		v, _, _ = vc.Vars.GetNestedInt("nested", 1, "test1", "test2")
 		assert.Equal(s.T(), int64(43), v)
+	})
+}
+
+// Regression test for https://github.com/kluctl/kluctl/issues/1332.
+func (s *VarsLoaderTestSuite) TestClusterSecretScalarTargetPath() {
+	s.createNamespace()
+	ctx := context.Background()
+	secret := corev1.Secret{
+		ObjectMeta: v1.ObjectMeta{Name: "secret", Namespace: s.namespace()},
+		StringData: map[string]string{"password": "hunter2"},
+	}
+	require.NoError(s.T(), s.k.Client.Create(ctx, &secret))
+
+	var sources []types.VarsSource
+	require.NoError(s.T(), yaml.ReadYamlString(fmt.Sprintf(`
+- clusterSecret:
+    name: secret
+    namespace: %s
+    key: password
+  targetPath: config.password
+  ignoreMissing: true
+`, s.namespace()), &sources))
+
+	s.testVarsLoader(func(vl *VarsLoader, vc *VarsCtx, aws *aws.FakeAwsClientFactory, gcp *gcp.FakeClientFactory) {
+		require.NoError(s.T(), vl.LoadVarsList(ctx, vc, sources, nil, ""))
+		value, found, err := vc.Vars.GetNestedString("config", "password")
+		require.NoError(s.T(), err)
+		require.True(s.T(), found)
+		assert.Equal(s.T(), "hunter2", value)
 	})
 }
 
