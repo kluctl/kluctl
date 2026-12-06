@@ -5,17 +5,27 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/plumbing/protocol/packp"
+	"github.com/go-git/go-git/v6/plumbing/transport"
 	"github.com/go-git/go-git/v6/storage/memory"
 	auth2 "github.com/kluctl/kluctl/lib/git/auth"
 	ssh_pool "github.com/kluctl/kluctl/lib/git/ssh-pool"
 	"github.com/kluctl/kluctl/lib/git/types"
 )
+
+var uploadPackPathEscaper = strings.NewReplacer("'", `'\''`, "!", `'\!'`)
+
+// buildUploadPackCommand quotes the path as one shell argument, using Git's
+// sq_quote_buf convention for compatibility with git-shell.
+func buildUploadPackCommand(path string) string {
+	return transport.UploadPackService + " '" + uploadPackPathEscaper.Replace(path) + "'"
+}
 
 // ListRemoteRefsFastSsh will reuse existing ssh connections from a pool
 func ListRemoteRefsFastSsh(ctx context.Context, url types.GitUrl, sshPool *ssh_pool.SshPool, auth auth2.AuthMethodAndCA) ([]*plumbing.Reference, error) {
@@ -34,7 +44,7 @@ func ListRemoteRefsFastSsh(ctx context.Context, url types.GitUrl, sshPool *ssh_p
 	}
 	defer s.Close()
 
-	cmd := fmt.Sprintf("git-upload-pack %s", url.Path)
+	cmd := buildUploadPackCommand(url.Path)
 
 	stdout := bytes.NewBuffer(nil)
 	stderr := bytes.NewBuffer(nil)
