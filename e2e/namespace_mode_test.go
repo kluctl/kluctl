@@ -71,27 +71,9 @@ func TestNamespaceModeRoleOnly(t *testing.T) {
 	require.Equal(t, last.Id, secrets.Items[0].Labels["kluctl.io/command-result-id"])
 
 	// The WebUI runs under the same Role-only credentials and reads the saved result.
-	port := porttool.NextFreePort("127.0.0.1")
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	exe, err := os.Executable()
-	require.NoError(t, err)
-	cmd := exec.CommandContext(ctx, exe, "webui", "run", "--only-api", "--kubeconfig", kubeconfig, "--namespace", ns,
-		"--host", "127.0.0.1", "--port", fmt.Sprint(port), "--no-update-check")
-	cmd.Env = append(os.Environ(), "CALL_KLUCTL=true")
-	var logs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &logs, &logs
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() {
-		cancel()
-		_ = cmd.Wait()
-		if t.Failed() {
-			t.Log(logs.String())
-		}
-	})
-
+	baseURL := startNamespaceWebUI(t, kubeconfig, ns)
 	hc := &http.Client{Timeout: time.Second}
-	url := fmt.Sprintf("http://127.0.0.1:%d/api/getCommandResult?resultId=%s", port, last.Id)
+	url := baseURL + "/api/getCommandResult?resultId=" + last.Id
 	var stored result.CommandResult
 	require.Eventually(t, func() bool {
 		res, err := hc.Get(url)
@@ -117,6 +99,33 @@ func TestNamespaceModeRoleOnly(t *testing.T) {
 	r, _ := p.KluctlMustCommandResult(t, "prune", "-t", "test", "--namespace", ns, "--yes", "-oyaml")
 	require.NotEmpty(t, r.Warnings)
 	require.Contains(t, fmt.Sprint(r.Warnings), "cannot list resource \"namespaces\"")
+}
+
+func startNamespaceWebUI(t *testing.T, kubeconfig, namespace string, contexts ...string) string {
+	t.Helper()
+	port := porttool.NextFreePort("127.0.0.1")
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	args := []string{"webui", "run", "--only-api", "--kubeconfig", kubeconfig, "--namespace", namespace,
+		"--host", "127.0.0.1", "--port", fmt.Sprint(port), "--no-update-check"}
+	for _, name := range contexts {
+		args = append(args, "--context", name)
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Env = append(os.Environ(), "CALL_KLUCTL=true")
+	var logs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &logs, &logs
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	})
+	return fmt.Sprintf("http://127.0.0.1:%d", port)
 }
 
 func TestNamespaceModeClusterScoped(t *testing.T) {
