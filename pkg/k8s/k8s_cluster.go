@@ -29,13 +29,14 @@ import (
 	"k8s.io/client-go/discovery"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 )
 
 type K8sCluster struct {
 	ctx context.Context
 
 	DryRun    bool
-	Namespace string // When set, limit resource requests to this namespace.
+	Namespace string // When set, limit namespaced resource requests to this namespace.
 
 	config         *rest.Config
 	discovery      discovery.DiscoveryInterface
@@ -136,15 +137,15 @@ func (k *K8sCluster) scopedNamespace(gvk schema.GroupVersionKind, namespace stri
 	if k.Namespace == "" {
 		return namespace, nil
 	}
+	namespaced, err := apiutil.IsGVKNamespaced(gvk, k.mapper)
+	if err != nil {
+		return "", err
+	}
+	if !namespaced {
+		return "", nil
+	}
 	if namespace != "" && namespace != k.Namespace {
 		return "", fmt.Errorf("%s is outside namespace %q (requested %q)", gvk, k.Namespace, namespace)
-	}
-	namespaced := k.IsNamespaced(gvk)
-	if namespaced == nil {
-		return "", fmt.Errorf("cannot determine scope of %s in namespace mode", gvk)
-	}
-	if !*namespaced {
-		return "", fmt.Errorf("%s is cluster-scoped and cannot be used in namespace mode", gvk)
 	}
 	return k.Namespace, nil
 }
@@ -594,7 +595,7 @@ func (k *K8sCluster) ResetMapper() {
 func (k *K8sCluster) ToRESTConfig() (*rest.Config, error) {
 	config := rest.CopyConfig(k.config)
 	if k.Namespace != "" {
-		return restrictRESTConfig(config, k.Namespace)
+		return restrictRESTConfig(config, k.Namespace, k.mapper)
 	}
 	return config, nil
 }

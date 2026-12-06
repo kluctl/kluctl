@@ -17,6 +17,8 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -110,6 +112,37 @@ func TestNamespaceModeRoleOnly(t *testing.T) {
 
 	p.DeleteKustomizeDeployment("other")
 	p.AddKustomizeDeployment("ns", []test_project.KustomizeResource{{Name: "namespace.yml", Content: createCoreV1Object("Namespace", resourceOpts{name: ns})}}, nil)
-	_, _, err = p.Kluctl(t, "deploy", "-t", "test", "--namespace", ns, "--yes")
-	require.ErrorContains(t, err, "cluster-scoped")
+	// The API denied Namespace discovery earlier, but no manifest used that kind.
+	// Once Namespace is present in the project, even prune must report the denial.
+	r, _ := p.KluctlMustCommandResult(t, "prune", "-t", "test", "--namespace", ns, "--yes", "-oyaml")
+	require.NotEmpty(t, r.Warnings)
+	require.Contains(t, fmt.Sprint(r.Warnings), "cannot list resource \"namespaces\"")
+}
+
+func TestNamespaceModeClusterScoped(t *testing.T) {
+	t.Parallel()
+	k := defaultCluster1
+	p := test_project.NewTestProject(t)
+	ns := p.TestSlug()
+	createNamespace(t, k, ns)
+	p.AddExtraArgs("--kubeconfig", getKubeconfigTmpFile(t, k.Kubeconfig))
+	p.UpdateTarget("test", func(target *uo.UnstructuredObject) {
+		require.NoError(t, target.SetNestedField(ns, "discriminator"))
+	})
+	addConfigMapDeployment(p, "cm", nil, resourceOpts{name: "workload"})
+	role := &rbacv1.ClusterRole{}
+	role.SetGroupVersionKind(rbacv1.SchemeGroupVersion.WithKind("ClusterRole"))
+	role.Name = ns
+	roleObject := uo.FromStructMust(role)
+	p.AddKustomizeDeployment("cluster", []test_project.KustomizeResource{{Name: "role.yml", Content: roleObject}}, nil)
+
+	p.KluctlMust(t, "deploy", "-t", "test", "--namespace", ns, "--yes")
+	require.NoError(t, k.Client.Get(t.Context(), client.ObjectKey{Name: role.Name}, roleObject.Clone().ToUnstructured()))
+	assertConfigMapExists(t, k, ns, "workload")
+
+	p.DeleteKustomizeDeployment("cluster")
+	p.KluctlMust(t, "prune", "-t", "test", "--namespace", ns, "--yes")
+	err := k.Client.Get(t.Context(), client.ObjectKey{Name: role.Name}, roleObject.Clone().ToUnstructured())
+	require.True(t, apierrors.IsNotFound(err), "expected the orphaned cluster-scoped resource to be pruned, got %v", err)
+	assertConfigMapExists(t, k, ns, "workload")
 }

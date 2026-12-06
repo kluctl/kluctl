@@ -60,8 +60,14 @@ func (cmd *DeleteCommand) Run(ctx context.Context, k *k8s.K8sCluster, confirmCb 
 		return r
 	}
 
+	var c *deployment.DeploymentCollection
+	var refs []k8s2.ObjectRef
+	if cmd.targetCtx != nil {
+		c = cmd.targetCtx.DeploymentCollection
+		refs = c.LocalObjectRefs()
+	}
 	ru := utils2.NewRemoteObjectsUtil(ctx, dew)
-	err := ru.UpdateRemoteObjects(k, &discriminator, nil, false)
+	err := ru.UpdateRemoteObjectsForDeletion(k, &discriminator, refs)
 	if err != nil {
 		dew.AddError(k8s2.ObjectRef{}, err)
 		return r
@@ -82,11 +88,6 @@ func (cmd *DeleteCommand) Run(ctx context.Context, k *k8s.K8sCluster, confirmCb 
 	}
 
 	deleted := utils2.DeleteObjects(ctx, k, deleteRefs, dew, cmd.wait)
-
-	var c *deployment.DeploymentCollection
-	if cmd.targetCtx != nil {
-		c = cmd.targetCtx.DeploymentCollection
-	}
 
 	r.Objects = collectObjects(c, ru, nil, nil, nil, deleted)
 

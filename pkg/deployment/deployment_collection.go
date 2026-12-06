@@ -267,10 +267,7 @@ func (c *DeploymentCollection) fixNamespaces() error {
 				if namespaced == nil {
 					return fmt.Errorf("cannot determine scope of %s in namespace mode", ref)
 				}
-				if !*namespaced {
-					return fmt.Errorf("%s is cluster-scoped and cannot be deployed in namespace mode", ref)
-				}
-				if ref.Namespace != "" && ref.Namespace != ns {
+				if *namespaced && ref.Namespace != "" && ref.Namespace != ns {
 					return fmt.Errorf("%s is outside namespace %q", ref, ns)
 				}
 				def = ns

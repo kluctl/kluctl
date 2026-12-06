@@ -97,7 +97,7 @@ Project arguments:
                                                git://) must be specified.
       --local-oci-group-override stringArray   Same as --local-git-group-override, but for OCI repositories.
       --local-oci-override stringArray         Same as --local-git-override, but for OCI repositories.
-  -n, --namespace string                       Restrict Kubernetes operations to this existing namespace.
+  -n, --namespace string                       Restrict namespaced Kubernetes resources to this namespace.
   -c, --project-config existingfile            Location of the .kluctl.yaml config file. Defaults to
                                                $PROJECT/.kluctl.yaml
       --project-dir existingdir                Specify the project directory. Defaults to the current working
@@ -170,19 +170,25 @@ kluctl deploy --namespace team-a --target production
 kluctl webui run --namespace team-a
 ```
 
-An administrator must create the namespace beforehand. Kluctl defaults manifests
-without a namespace to `team-a` and rejects cluster-scoped resources and manifests
-that specify a different namespace. The Role needs permissions for the managed
-resource types in that namespace. In particular, keep `list` and `delete` on types
-you want Kluctl to find and remove even after they have been removed from the project.
-Kubernetes API discovery must still be available.
+The namespace must exist before Kluctl applies namespaced resources or saves results.
+Kluctl defaults namespaced manifests to `team-a` and rejects those that specify a
+different namespace. Cluster-scoped resources can still be deployed, listed, and
+removed if your credentials permit it. During discovery, Kluctl skips permission
+denials for resource kinds not in the rendered manifests and reports denials for
+rendered kinds. Use a discriminator unique to the deployment: cluster-scoped
+objects with that discriminator are also candidates for `prune` and `delete`.
+
+Keep `list` and `delete` permissions on types you want Kluctl to find and remove even
+after they have been removed from the project. Kubernetes API discovery must still
+be available.
 
 Command results are stored as Secrets in the same namespace. The writer needs
 `create`, `patch`, `list`, and `delete` on Secrets; the local WebUI needs `list` and
 `watch` on Secrets. Kubernetes RBAC does not restrict those permissions by label:
 they apply to Secrets throughout the namespace. `--command-result-namespace`, if supplied, must match
 `--namespace`. To omit result writes, pass `--write-command-result=false`.
-No permissions on `Namespace` objects or `kube-system` are required.
+No permissions on `Namespace` objects or `kube-system` are required for projects
+that only manage namespaced resources.
 
 <!-- BEGIN SECTION "deploy" "Command Results" true -->
 ```

@@ -431,7 +431,7 @@ func (a *ApplyUtil) ApplyObject(d *deployment.DeploymentItem, x *uo.Unstructured
 				a.HandleWarning(ref, fmt.Errorf("the underyling custom resource definition for %s has not been applied yet as Kluctl is running in dry-run mode. It is not guaranteed that the object will actually sucessfully apply", x.GetK8sRef().String()))
 				return
 			}
-		} else if a.k.Namespace == "" {
+		} else {
 			c, tmpErr := a.k.ToClient()
 			if tmpErr != nil {
 				status.Errorf(a.ctx, "Unexpectadly failed to create k8s client: %s", tmpErr.Error())

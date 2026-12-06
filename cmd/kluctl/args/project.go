@@ -90,7 +90,7 @@ type TargetFlagsBase struct {
 
 type TargetFlags struct {
 	TargetFlagsBase
-	Namespace string `group:"project" short:"n" help:"Restrict Kubernetes operations to this existing namespace."`
+	Namespace string `group:"project" short:"n" help:"Restrict namespaced Kubernetes resources to this namespace."`
 	Context   string `group:"project" help:"Overrides the context name specified in the target. If the selected target does not specify a context or the no-name target is used, --context will override the currently active context."`
 }
 

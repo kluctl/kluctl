@@ -43,7 +43,7 @@ func (cmd *PruneCommand) Run(confirmCb func(refs []k8s2.ObjectRef) error) *resul
 	}
 
 	ru := utils2.NewRemoteObjectsUtil(cmd.targetCtx.SharedContext.Ctx, dew)
-	err := ru.UpdateRemoteObjects(cmd.targetCtx.SharedContext.K, &discriminator, nil, false)
+	err := ru.UpdateRemoteObjectsForDeletion(cmd.targetCtx.SharedContext.K, &discriminator, cmd.targetCtx.DeploymentCollection.LocalObjectRefs())
 	if err != nil {
 		dew.AddError(k8s2.ObjectRef{}, err)
 		return r
