@@ -1,9 +1,11 @@
 package jinja2
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -126,11 +128,17 @@ func NewJinja2(name string, parallelism int, opts ...Jinja2Opt) (*Jinja2, error)
 func (j *Jinja2) checkPythonVersion() error {
 	cmd, err := j.ep.PythonCmd("-c", `import platform; print(platform.python_version())`)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to prepare Python version check: %w", err)
 	}
 	v, err := cmd.Output()
 	if err != nil {
-		return err
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+				return fmt.Errorf("failed to check Python version using %q: %w: %s", cmd.Path, err, stderr)
+			}
+		}
+		return fmt.Errorf("failed to check Python version using %q: %w", cmd.Path, err)
 	}
 	v2, err := semver.NewVersion(strings.TrimSpace(string(v)))
 	if err != nil {
