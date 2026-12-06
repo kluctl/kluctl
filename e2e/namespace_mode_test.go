@@ -124,12 +124,15 @@ func TestNamespaceModeClusterScoped(t *testing.T) {
 	k := defaultCluster1
 	p := test_project.NewTestProject(t)
 	ns := p.TestSlug()
+	otherNS := ns + "-other"
 	createNamespace(t, k, ns)
+	createNamespace(t, k, otherNS)
 	p.AddExtraArgs("--kubeconfig", getKubeconfigTmpFile(t, k.Kubeconfig))
 	p.UpdateTarget("test", func(target *uo.UnstructuredObject) {
 		require.NoError(t, target.SetNestedField(ns, "discriminator"))
 	})
 	addConfigMapDeployment(p, "cm", nil, resourceOpts{name: "workload"})
+	addConfigMapDeployment(p, "orphan", nil, resourceOpts{name: "orphan"})
 	role := &rbacv1.ClusterRole{}
 	role.SetGroupVersionKind(rbacv1.SchemeGroupVersion.WithKind("ClusterRole"))
 	role.Name = ns
@@ -140,8 +143,19 @@ func TestNamespaceModeClusterScoped(t *testing.T) {
 	require.NoError(t, k.Client.Get(t.Context(), client.ObjectKey{Name: role.Name}, roleObject.Clone().ToUnstructured()))
 	assertConfigMapExists(t, k, ns, "workload")
 
+	assertConfigMapExists(t, k, ns, "orphan")
+	// Use the same name, discriminator and field manager so only the
+	// namespace prevents prune from also deleting this object.
+	otherOrphan := createConfigMapObject(nil, resourceOpts{
+		name: "orphan", namespace: otherNS, labels: map[string]string{"kluctl.io/discriminator": ns},
+	})
+	require.NoError(t, k.Client.Patch(t.Context(), otherOrphan.ToUnstructured(), client.Apply, client.FieldOwner("kluctl")))
+
 	p.DeleteKustomizeDeployment("cluster")
+	p.DeleteKustomizeDeployment("orphan")
 	p.KluctlMust(t, "prune", "-t", "test", "--namespace", ns, "--yes")
+	assertConfigMapNotExists(t, k, ns, "orphan")
+	assertConfigMapExists(t, k, otherNS, "orphan")
 	err := k.Client.Get(t.Context(), client.ObjectKey{Name: role.Name}, roleObject.Clone().ToUnstructured())
 	require.True(t, apierrors.IsNotFound(err), "expected the orphaned cluster-scoped resource to be pruned, got %v", err)
 	assertConfigMapExists(t, k, ns, "workload")
