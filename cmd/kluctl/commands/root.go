@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -220,20 +221,20 @@ func (c *cli) Run(ctx context.Context) error {
 	return flag.ErrHelp
 }
 
-func initViper() {
+var initViper = sync.OnceValue(func() error {
 	viper.SetConfigName("config")
 	viper.SetConfigType("yaml")
 	viper.AddConfigPath("/etc/kluctl/")
 	viper.AddConfigPath("$HOME/.kluctl")
 	if err := viper.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			_, _ = fmt.Fprintf(os.Stderr, "%s\n", err.Error())
-			os.Exit(1)
+			return err
 		}
 	}
-}
+	return nil
+})
 
-func Main() {
+func Main() int {
 	lipgloss.EnableLegacyWindowsANSI(os.Stdout)
 	lipgloss.EnableLegacyWindowsANSI(origStderr)
 	ctx := context.Background()
@@ -297,8 +298,9 @@ func Main() {
 	}
 
 	if err != nil {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 type cobraCmdContextKey struct{}
@@ -321,6 +323,9 @@ func getCobraGlobalFlags(ctx context.Context) *GlobalFlags {
 }
 
 func Execute(ctx context.Context, args []string, preRun func(ctx context.Context) (context.Context, error)) error {
+	if err := initViper(); err != nil {
+		return err
+	}
 	root := cli{}
 	rootCmd, err := buildRootCobraCmd(&root, "kluctl",
 		"Deploy and manage complex deployments on Kubernetes",
@@ -369,8 +374,4 @@ composed of multiple smaller parts (Helm/Kustomize/...) in a manageable and unif
 	}
 
 	return rootCmd.Execute()
-}
-
-func init() {
-	initViper()
 }
