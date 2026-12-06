@@ -56,6 +56,9 @@ func SecureBuild(root, dirPath string, allowRemoteBases bool) (res resmap.ResMap
 // Build wraps krusty.MakeKustomizer with the following settings:
 // - load files from outside the kustomization.yaml root
 // - disable plugins except for the builtin ones
+//
+// Remote bases use Git from PATH. The Kluctl executable installs its Git
+// wrapper at startup; other callers must protect Git invocations themselves.
 func Build(fs filesys.FileSystem, dirPath string) (res resmap.ResMap, err error) {
 	// temporary workaround for concurrent map read and map write bug
 	// https://github.com/kubernetes-sigs/kustomize/issues/3659
