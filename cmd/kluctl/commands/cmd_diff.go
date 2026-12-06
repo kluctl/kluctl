@@ -28,6 +28,7 @@ type diffCmd struct {
 
 func (cmd *diffCmd) Help() string {
 	return `By default, the output lists changed objects and shows unified diffs grouped by field path.
+Changes to Kluctl tags, the deployment item directory, and the discriminator are summarized under 'Moved/adopted resources'.
 Diff colors are only used on a terminal. Set --no-color or NO_COLOR to disable them.
 The output can also be changed to output a yaml file. Please note however that the format
 is currently not documented and prone to changes.
