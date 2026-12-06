@@ -3,12 +3,12 @@ package commands
 import (
 	"context"
 	"fmt"
-	"github.com/kluctl/kluctl/v2/cmd/kluctl/args"
 	"github.com/kluctl/kluctl/v2/pkg/k8s"
 	"github.com/kluctl/kluctl/v2/pkg/results"
 	"github.com/kluctl/kluctl/v2/pkg/utils"
-	"k8s.io/client-go/rest"
+	"github.com/kluctl/kluctl/v2/pkg/webui"
 	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type webuiCmd struct {
@@ -16,7 +16,12 @@ type webuiCmd struct {
 	Build webuiBuildCmd `cmd:"build" help:"Build the static Kluctl Webui"`
 }
 
-func createResultStores(ctx context.Context, kubeconfigOverride string, k8sContexts []string, allContexts bool, inCluster bool) ([]results.ResultStore, []*rest.Config, error) {
+func createResultStores(ctx context.Context, kubeconfigOverride string, k8sContexts []string, allContexts, inCluster bool, namespace string) ([]results.ResultStore, []webui.ClusterConnection, error) {
+	if namespace != "" {
+		if err := k8s.ValidateNamespace(namespace); err != nil {
+			return nil, nil, err
+		}
+	}
 	r := clientcmd.NewDefaultClientConfigLoadingRules()
 	r.ExplicitPath = kubeconfigOverride
 
@@ -55,7 +60,7 @@ func createResultStores(ctx context.Context, kubeconfigOverride string, k8sConte
 
 	gh := utils.NewGoHelper(ctx, 4)
 	stores := make([]results.ResultStore, len(contexts))
-	configs := make([]*rest.Config, len(contexts))
+	connections := make([]webui.ClusterConnection, len(contexts))
 	for i, c := range contexts {
 		i := i
 		c := c
@@ -73,12 +78,22 @@ func createResultStores(ctx context.Context, kubeconfigOverride string, k8sConte
 				return err
 			}
 
-			store, err := buildResultStoreRO(ctx, config, mapper, &args.CommandResultReadOnlyFlags{})
+			kClient, err := client.NewWithWatch(config, client.Options{Mapper: mapper})
 			if err != nil {
 				return err
 			}
+			contextName := c
+			if contextName == "" {
+				contextName = kcfg.CurrentContext
+			}
+			store, err := results.NewResultStoreSecretsWithOptions(ctx, config, kClient, results.ResultStoreSecretsOptions{
+				Namespace: namespace, DeploymentNamespace: namespace, ConnectionKey: "context:" + contextName,
+			})
+			if err != nil {
+				return fmt.Errorf("result store for context %q: %w", contextName, err)
+			}
 			stores[i] = store
-			configs[i] = config
+			connections[i] = webui.ClusterConnection{Config: config, Mapper: mapper, Key: store.ClusterKey(), Namespace: namespace}
 			return nil
 		})
 	}
@@ -87,5 +102,5 @@ func createResultStores(ctx context.Context, kubeconfigOverride string, k8sConte
 		return nil, nil, gh.ErrorOrNil()
 	}
 
-	return stores, configs, nil
+	return stores, connections, nil
 }

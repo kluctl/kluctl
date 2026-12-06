@@ -162,7 +162,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["namespaces"]
-    # only list allowed, get is forbidden. it should still be able to get the cluster ID
+    # Legacy deployment discovery can list namespaces, but the cluster ID remains optional.
     verbs: ["list"]
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -200,7 +200,8 @@ roleRef:
 		namespace: p.TestSlug(),
 	})
 
-	p.KluctlMust(t, "deploy", "--yes", "-t", "test", "--write-command-result=false")
+	r, _ := p.KluctlMustCommandResult(t, "deploy", "--yes", "-t", "test", "--write-command-result=false", "-oyaml")
+	assert.Empty(t, r.ClusterInfo.ClusterId)
 	assertConfigMapExists(t, k, p.TestSlug(), "cm2")
 }
 

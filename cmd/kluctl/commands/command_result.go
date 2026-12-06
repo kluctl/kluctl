@@ -21,6 +21,7 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/diff"
 	"github.com/kluctl/kluctl/v2/pkg/types/k8s"
 	"github.com/kluctl/kluctl/v2/pkg/types/result"
+	"k8s.io/apimachinery/pkg/api/errors"
 )
 
 func formatCommandResultText(cr *result.CommandResult, short, color bool) string {
@@ -355,25 +356,15 @@ func outputCommandResult(ctx context.Context, cmdCtx *commandCtx, flags args.Out
 		s := status.Start(ctx, "Writing command result")
 		defer s.Failed()
 
-		didWarn := false
-		if cr.ClusterInfo.ClusterId == "" {
-			warning := "failed to determine cluster ID due to missing get/list permissions for the kube-system namespace. This might result in follow up issues in regard to cluster differentiation stored command results"
-			cr.Warnings = append(cr.Warnings, result.DeploymentError{
-				Message: warning,
-			})
-			status.Warning(ctx, warning)
-			didWarn = true
-		}
-
 		resultStoreErr = cmdCtx.resultStore.WriteCommandResult(cr)
-		if resultStoreErr != nil {
-			s.FailedWithMessagef("Failed to write result to result store: %s", resultStoreErr.Error())
+		if errors.IsForbidden(resultStoreErr) && !cmdCtx.resultStoreRequired {
+			status.Warning(ctx, "Not enough permissions to write to the result store.")
+			s.Warning()
+			resultStoreErr = nil
+		} else if resultStoreErr != nil {
+			s.FailedWithMessagef("Failed to write result to result store: %s", resultStoreErr)
 		} else {
-			if didWarn {
-				s.Warning()
-			} else {
-				s.Success()
-			}
+			s.Success()
 		}
 	}
 	err := outputCommandResult2(ctx, flags, cr)

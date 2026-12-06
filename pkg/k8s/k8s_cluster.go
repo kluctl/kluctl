@@ -29,12 +29,14 @@ import (
 	"k8s.io/client-go/discovery"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 )
 
 type K8sCluster struct {
 	ctx context.Context
 
-	DryRun bool
+	DryRun    bool
+	Namespace string // When set, limit namespaced resource requests to this namespace.
 
 	config         *rest.Config
 	discovery      discovery.DiscoveryInterface
@@ -88,6 +90,9 @@ func (k *K8sCluster) ReadWrite() *K8sCluster {
 }
 
 func (k *K8sCluster) GetClusterId() (string, error) {
+	if k.Namespace != "" {
+		return "", nil
+	}
 	var clusterId string
 	_, err := k.clients.withCClientFromPool(k.ctx, true, func(c client.Client) error {
 		var err error
@@ -128,7 +133,28 @@ func (k *K8sCluster) doList(l client.ObjectList, namespace string, labels map[st
 
 	return result, apiWarnings, err
 }
+func (k *K8sCluster) scopedNamespace(gvk schema.GroupVersionKind, namespace string) (string, error) {
+	if k.Namespace == "" {
+		return namespace, nil
+	}
+	namespaced, err := apiutil.IsGVKNamespaced(gvk, k.mapper)
+	if err != nil {
+		return "", err
+	}
+	if !namespaced {
+		return "", nil
+	}
+	if namespace != "" && namespace != k.Namespace {
+		return "", fmt.Errorf("%s is outside namespace %q (requested %q)", gvk, k.Namespace, namespace)
+	}
+	return k.Namespace, nil
+}
+
 func (k *K8sCluster) ListObjects(gvk schema.GroupVersionKind, namespace string, labels map[string]string) ([]*uo.UnstructuredObject, []ApiWarning, error) {
+	namespace, err := k.scopedNamespace(gvk, namespace)
+	if err != nil {
+		return nil, nil, err
+	}
 	var l unstructured.UnstructuredList
 	gvk.Kind += "List"
 	l.SetGroupVersionKind(gvk)
@@ -136,6 +162,10 @@ func (k *K8sCluster) ListObjects(gvk schema.GroupVersionKind, namespace string, 
 }
 
 func (k *K8sCluster) ListMetadata(gvk schema.GroupVersionKind, namespace string, labels map[string]string) ([]*uo.UnstructuredObject, []ApiWarning, error) {
+	namespace, err := k.scopedNamespace(gvk, namespace)
+	if err != nil {
+		return nil, nil, err
+	}
 	var l v1.PartialObjectMetadataList
 	gvk.Kind += "List"
 	l.SetGroupVersionKind(gvk)
@@ -143,8 +173,12 @@ func (k *K8sCluster) ListMetadata(gvk schema.GroupVersionKind, namespace string,
 }
 
 func (k *K8sCluster) doGet(ref k8s.ObjectRef, o client.Object) ([]ApiWarning, error) {
+	namespace, err := k.scopedNamespace(ref.GroupVersionKind(), ref.Namespace)
+	if err != nil {
+		return nil, err
+	}
 	o.SetName(ref.Name)
-	o.SetNamespace(ref.Namespace)
+	o.SetNamespace(namespace)
 	o.GetObjectKind().SetGroupVersionKind(ref.GroupVersionKind())
 	apiWarnings, err := k.clients.withCClientFromPool(k.ctx, true, func(c client.Client) error {
 		return c.Get(k.ctx, client.ObjectKeyFromObject(o), o)
@@ -181,6 +215,11 @@ type DeleteOptions struct {
 }
 
 func (k *K8sCluster) DeleteSingleObject(ref k8s.ObjectRef, options DeleteOptions) ([]ApiWarning, error) {
+	namespace, err := k.scopedNamespace(ref.GroupVersionKind(), ref.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	ref.Namespace = namespace
 	dryRun := k.DryRun || options.ForceDryRun
 
 	k.crdCacheMutex.Lock()
@@ -328,6 +367,12 @@ type PatchOptions struct {
 }
 
 func (k *K8sCluster) doPatch(ref k8s.ObjectRef, obj client.Object, patch client.Patch, options PatchOptions) ([]ApiWarning, error) {
+	namespace, err := k.scopedNamespace(ref.GroupVersionKind(), ref.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	ref.Namespace = namespace
+	obj.SetNamespace(namespace)
 	status.Tracef(k.ctx, "patching %s", ref.String())
 
 	k.crdCacheMutex.Lock()
@@ -368,7 +413,13 @@ type UpdateOptions struct {
 
 func (k *K8sCluster) UpdateObject(o *uo.UnstructuredObject, options UpdateOptions) (*uo.UnstructuredObject, []ApiWarning, error) {
 	ref := o.GetK8sRef()
+	namespace, err := k.scopedNamespace(ref.GroupVersionKind(), ref.Namespace)
+	if err != nil {
+		return nil, nil, err
+	}
+	ref.Namespace = namespace
 	obj := o.Clone().ToUnstructured()
+	obj.SetNamespace(namespace)
 
 	status.Tracef(k.ctx, "updating %s", ref.String())
 
@@ -423,6 +474,12 @@ func (k *K8sCluster) envtestProxyGet(scheme, namespace, name, port, path string,
 }
 
 func (k *K8sCluster) ProxyGet(scheme, namespace, name, port, path string, params map[string]string) (io.ReadCloser, error) {
+	if k.Namespace != "" {
+		if namespace != "" && namespace != k.Namespace {
+			return nil, fmt.Errorf("service %s/%s is outside namespace %q", namespace, name, k.Namespace)
+		}
+		namespace = k.Namespace
+	}
 	stream, err := k.envtestProxyGet(scheme, namespace, name, port, path, params)
 	if err != nil {
 		return nil, err
@@ -536,7 +593,11 @@ func (k *K8sCluster) ResetMapper() {
 }
 
 func (k *K8sCluster) ToRESTConfig() (*rest.Config, error) {
-	return rest.CopyConfig(k.config), nil
+	config := rest.CopyConfig(k.config)
+	if k.Namespace != "" {
+		return restrictRESTConfig(config, k.Namespace, k.mapper)
+	}
+	return config, nil
 }
 
 func (k *K8sCluster) ToDiscoveryClient() (discovery.CachedDiscoveryInterface, error) {
@@ -555,6 +616,9 @@ func (k *K8sCluster) ToClient() (client.Client, error) {
 	p, err := k.clients.newClientEntry()
 	if err != nil {
 		return nil, err
+	}
+	if k.Namespace != "" {
+		return client.NewNamespacedClient(p.client, k.Namespace), nil
 	}
 	return p.client, nil
 }

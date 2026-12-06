@@ -55,7 +55,7 @@ type CommandResultsServer struct {
 func NewCommandResultsServer(
 	ctx context.Context,
 	store *results.ResultsCollector,
-	configs []*rest.Config,
+	connections []ClusterConnection,
 	controllerNamespace string,
 	serverConfig *rest.Config,
 	serverClient client.Client,
@@ -63,19 +63,20 @@ func NewCommandResultsServer(
 	pathPrefix string,
 	onlyApi bool) (*CommandResultsServer, error) {
 
+	cam, err := newClusterAccessorManager(connections)
+	if err != nil {
+		return nil, err
+	}
 	ret := &CommandResultsServer{
-		ctx:   ctx,
-		store: store,
-		cam: &clusterAccessorManager{
-			ctx: ctx,
-		},
+		ctx:                 ctx,
+		store:               store,
+		cam:                 cam,
 		controllerNamespace: controllerNamespace,
 		serverClient:        serverClient,
 		pathPrefix:          pathPrefix,
 		onlyApi:             onlyApi,
 	}
 
-	var err error
 	if serverConfig != nil {
 		ret.serverCoreV1Client, err = corev1.NewForConfig(serverConfig)
 		if err != nil {
@@ -90,10 +91,6 @@ func NewCommandResultsServer(
 		return nil, err
 	}
 
-	for _, config := range configs {
-		ret.cam.add(config)
-	}
-
 	return ret, nil
 }
 
@@ -102,8 +99,6 @@ func (s *CommandResultsServer) Run(host string, port int, openBrowser bool) erro
 	if err != nil {
 		return err
 	}
-
-	s.cam.start()
 
 	if os.Getenv(gin.EnvGinMode) == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -476,14 +471,14 @@ func (s *CommandResultsServer) getValidateResult(c *gin.Context) {
 func (s *CommandResultsServer) doModifyKluctlDeployment(c *gin.Context, clusterId string, name string, namespace string, update func(obj *kluctlv1.KluctlDeployment) error) {
 	user := s.auth.getUser(c)
 
-	ca := s.cam.getForClusterId(clusterId)
+	ca := s.cam.getForCluster(clusterId, namespace)
 	if ca == nil {
 		_ = c.AbortWithError(http.StatusNotFound, fmt.Errorf("cluster %s not found", clusterId))
 		return
 	}
 
 	rbacUser := s.auth.getRbacUser(user)
-	kc, err := ca.getClient(rbacUser, nil)
+	kc, err := s.cam.getClient(ca, rbacUser)
 	if err != nil {
 		_ = c.AbortWithError(http.StatusInternalServerError, err)
 		return

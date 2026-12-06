@@ -33,7 +33,7 @@ func NewRemoteObjectsUtil(ctx context.Context, dew *DeploymentErrorsAndWarnings)
 	}
 }
 
-func (u *RemoteObjectUtils) getAllByDiscriminator(k *k8s.K8sCluster, discriminator *string, usedNamespaces map[string]bool, onlyUsedGKs map[schema.GroupKind]bool) error {
+func (u *RemoteObjectUtils) getAllByDiscriminator(k *k8s.K8sCluster, discriminator *string, usedNamespaces map[string]bool, usedGKs map[schema.GroupKind]bool, onlyUsedGKs bool) error {
 	var mutex sync.Mutex
 	if discriminator == nil {
 		return nil
@@ -55,12 +55,12 @@ func (u *RemoteObjectUtils) getAllByDiscriminator(k *k8s.K8sCluster, discriminat
 	permissionErrCount := 0
 
 	ars, err := k.GetFilteredPreferredAPIResources(func(ar *v1.APIResource) bool {
-		if onlyUsedGKs != nil {
+		if onlyUsedGKs {
 			gk := schema.GroupKind{
 				Group: ar.Group,
 				Kind:  ar.Kind,
 			}
-			if !onlyUsedGKs[gk] {
+			if !usedGKs[gk] {
 				return false
 			}
 		}
@@ -79,7 +79,11 @@ func (u *RemoteObjectUtils) getAllByDiscriminator(k *k8s.K8sCluster, discriminat
 			Kind:    ar.Kind,
 		}
 		g.Run(func() {
-			l, apiWarnings, err := k.ListObjects(gvk, "", labels)
+			namespace := ""
+			if ar.Namespaced {
+				namespace = k.Namespace
+			}
+			l, apiWarnings, err := k.ListObjects(gvk, namespace, labels)
 			for _, w := range apiWarnings {
 				status.Tracef(u.ctx, "API warning while getting %s by discriminator: code=%d, agent=%s, text=%s", gvk.String(), w.Code, w.Agent, w.Text)
 			}
@@ -89,6 +93,16 @@ func (u *RemoteObjectUtils) getAllByDiscriminator(k *k8s.K8sCluster, discriminat
 				// ignore this error
 				return
 			} else if errors2.IsForbidden(err) || errors2.IsUnauthorized(err) {
+				if k.Namespace != "" {
+					if usedGKs[gvk.GroupKind()] || errors2.IsUnauthorized(err) {
+						errCount++
+						u.dew.AddWarning(k8s2.ObjectRef{Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind, Namespace: namespace}, err)
+					} else {
+						// Discovery includes resources unrelated to the project. A namespaced Role need not allow listing those.
+						status.Tracef(u.ctx, "Skipping %s during discriminator search: %v", gvk, err)
+					}
+					return
+				}
 				errCount += 1
 				permissionErrCount += 1
 
@@ -165,14 +179,18 @@ func (u *RemoteObjectUtils) getMissingObjects(k *k8s.K8sCluster, refs []k8s2.Obj
 				if errors2.IsNotFound(err) || meta.IsNoMatchError(err) {
 					return
 				}
+				mutex.Lock()
+				defer mutex.Unlock()
 				if errors2.IsForbidden(err) || errors2.IsUnauthorized(err) {
-					mutex.Lock()
-					permissionErrCount += 1
-					mutex.Unlock()
+					permissionErrCount++
+					if k.Namespace != "" {
+						u.dew.AddWarning(ref, err)
+						errCount++
+					}
 					return
 				}
 				u.dew.AddError(ref, err)
-				errCount += 1
+				errCount++
 				return
 			}
 			mutex.Lock()
@@ -197,6 +215,19 @@ func (u *RemoteObjectUtils) getMissingObjects(k *k8s.K8sCluster, refs []k8s2.Obj
 }
 
 func (u *RemoteObjectUtils) UpdateRemoteObjects(k *k8s.K8sCluster, discriminator *string, refs []k8s2.ObjectRef, onlyUsedGKs bool) error {
+	return u.updateRemoteObjects(k, discriminator, refs, onlyUsedGKs, false)
+}
+
+// Only discover objects matching the discriminator for deletion. Rendered refs
+// determine which permission errors to report, not which objects to delete.
+func (u *RemoteObjectUtils) UpdateRemoteObjectsForDeletion(k *k8s.K8sCluster, discriminator *string, refs []k8s2.ObjectRef) error {
+	if k != nil && k.Namespace == "" {
+		refs = nil // Preserve the cluster-wide mode's discovery behavior.
+	}
+	return u.updateRemoteObjects(k, discriminator, refs, false, true)
+}
+
+func (u *RemoteObjectUtils) updateRemoteObjects(k *k8s.K8sCluster, discriminator *string, refs []k8s2.ObjectRef, onlyUsedGKs, discoverOnly bool) error {
 	if k == nil {
 		return nil
 	}
@@ -214,22 +245,24 @@ func (u *RemoteObjectUtils) UpdateRemoteObjects(k *k8s.K8sCluster, discriminator
 		}
 	}
 
-	var usedGKs map[schema.GroupKind]bool
-	if onlyUsedGKs {
-		usedGKs = map[schema.GroupKind]bool{}
-		for _, ref := range refs {
-			usedGKs[ref.GroupKind()] = true
+	usedGKs := map[schema.GroupKind]bool{}
+	for _, ref := range refs {
+		usedGKs[ref.GroupKind()] = true
+	}
+
+	err := u.getAllByDiscriminator(k, discriminator, usedNamespaces, usedGKs, onlyUsedGKs)
+	if err != nil {
+		return err
+	}
+
+	if !discoverOnly {
+		if err := u.getMissingObjects(k, refs); err != nil {
+			return err
 		}
 	}
 
-	err := u.getAllByDiscriminator(k, discriminator, usedNamespaces, usedGKs)
-	if err != nil {
-		return err
-	}
-
-	err = u.getMissingObjects(k, refs)
-	if err != nil {
-		return err
+	if k.Namespace != "" {
+		return nil
 	}
 
 	s := status.Start(u.ctx, "Getting namespaces")

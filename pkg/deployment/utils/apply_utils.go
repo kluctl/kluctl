@@ -364,7 +364,7 @@ func (a *ApplyUtil) ApplyObject(d *deployment.DeploymentItem, x *uo.Unstructured
 	}
 
 	var remoteNamespace *uo.UnstructuredObject
-	if ref.Namespace != "" {
+	if ref.Namespace != "" && a.k.Namespace == "" {
 		var err error
 		remoteNamespace, err = a.ru.GetRemoteNamespace(a.k, ref.Namespace)
 		if err != nil {
@@ -382,7 +382,7 @@ func (a *ApplyUtil) ApplyObject(d *deployment.DeploymentItem, x *uo.Unstructured
 		usesDummyName = true
 		x = x.Clone()
 		x.SetK8sName(utils.RandomizeSuffix(ref.Name, 8, 63))
-	} else if a.o.DryRun && remoteNamespace == nil && ref.Namespace != "" {
+	} else if a.o.DryRun && a.k.Namespace == "" && remoteNamespace == nil && ref.Namespace != "" {
 		if _, ok := a.allNamespaces.Load(ref.Namespace); ok {
 			// The namespace does not really exist, but would have been created if dryRun would be false.
 			// So let's pretend we deploy it to the default namespace with a dummy name

@@ -8,6 +8,7 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/types/result"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"testing"
 )
 
@@ -115,4 +116,73 @@ func TestWriteResult(t *testing.T) {
 	assertSummary(t, result.CommandResultSummary{
 		DeletedObjects: 1,
 	}, summaries[0])
+}
+
+func TestResultStoreNamespaceIsolation(t *testing.T) {
+	t.Parallel()
+	k := defaultCluster1
+	p := test_utils.NewTestProject(t)
+	ns := p.TestSlug()
+	otherNS := ns + "-other"
+	createNamespace(t, k, ns)
+	createNamespace(t, k, otherNS)
+
+	// All stores use admin credentials; Kubernetes RBAC is not filtering their view.
+	newStore := func(namespace string, write bool) *results.ResultStoreSecrets {
+		store, err := results.NewResultStoreSecretsWithOptions(t.Context(), k.RESTConfig(), k.Client, results.ResultStoreSecretsOptions{
+			Namespace: namespace, DeploymentNamespace: namespace, AllowWrite: write,
+			KeepCommandResultsCount: 1, KeepValidateResultsCount: 1,
+		})
+		require.NoError(t, err)
+		return store
+	}
+	writer := newStore(ns, true)
+	foreignWriter := newStore(otherNS, true)
+	// Use the same project and target: retention would otherwise skip the foreign result.
+	project := gittypes.ProjectKey{RepoKey: gittypes.ParseGitUrlMust(p.GitUrl()).RepoKey()}
+	target := result.TargetKey{TargetName: "same-target"}
+	write := func(store *results.ResultStoreSecrets, id string) {
+		require.NoError(t, store.WriteCommandResult(&result.CommandResult{
+			Id: id, ProjectKey: project, TargetKey: target,
+			Command: result.CommandInfo{Initiator: result.CommandInititiator_CommandLine},
+		}))
+		require.NoError(t, store.WriteValidateResult(&result.ValidateResult{Id: id, ProjectKey: project, TargetKey: target}))
+	}
+	write(foreignWriter, "foreign")
+	write(writer, "old")
+	write(writer, "current")
+
+	reader := newStore(ns, false)
+	commands, err := reader.ListCommandResultSummaries(results.ListResultSummariesOptions{})
+	require.NoError(t, err)
+	require.Len(t, commands, 1)
+	require.Equal(t, "current", commands[0].Id)
+	validations, err := reader.ListValidateResultSummaries(results.ListResultSummariesOptions{})
+	require.NoError(t, err)
+	require.Len(t, validations, 1)
+	require.Equal(t, "current", validations[0].Id)
+
+	current, err := reader.GetCommandResult(results.GetCommandResultOptions{Id: "current"})
+	require.NoError(t, err)
+	require.Equal(t, "current", current.Id)
+	currentValidation, err := reader.GetValidateResult(results.GetValidateResultOptions{Id: "current"})
+	require.NoError(t, err)
+	require.Equal(t, "current", currentValidation.Id)
+
+	for _, id := range []string{"old", "foreign"} {
+		_, err := reader.GetCommandResult(results.GetCommandResultOptions{Id: id})
+		require.ErrorContains(t, err, "not found")
+		validation, err := reader.GetValidateResult(results.GetValidateResultOptions{Id: id})
+		require.NoError(t, err)
+		require.Nil(t, validation)
+	}
+
+	// Retention deleted the old results in ns, but did not touch either result in otherNS.
+	foreignReader := newStore(otherNS, false)
+	foreign, err := foreignReader.GetCommandResult(results.GetCommandResultOptions{Id: "foreign"})
+	require.NoError(t, err)
+	require.Equal(t, "foreign", foreign.Id)
+	foreignValidation, err := foreignReader.GetValidateResult(results.GetValidateResultOptions{Id: "foreign"})
+	require.NoError(t, err)
+	require.Equal(t, "foreign", foreignValidation.Id)
 }

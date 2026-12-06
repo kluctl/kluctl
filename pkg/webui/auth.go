@@ -246,6 +246,9 @@ func (s *authHandler) getUser(c *gin.Context) *User {
 }
 
 func (s *authHandler) getRbacUser(user *User) string {
+	if !s.authConfig.AuthEnabled {
+		return "" // Local WebUI requests use the credentials of the selected kubeconfig context.
+	}
 	if user.IsAdmin {
 		return s.authConfig.AdminRbacUser
 	} else {

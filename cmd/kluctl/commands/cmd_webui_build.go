@@ -10,6 +10,7 @@ import (
 )
 
 type webuiBuildCmd struct {
+	Namespace   string   `group:"misc" short:"n" help:"Only collect results and deployments in this namespace."`
 	Path        string   `group:"misc" help:"Output path." required:"true"`
 	Context     []string `group:"misc" help:"List of kubernetes contexts to use. Defaults to the current context."`
 	AllContexts bool     `group:"misc" help:"Use all Kubernetes contexts found in the kubeconfig."`
@@ -26,7 +27,7 @@ func (cmd *webuiBuildCmd) Run(ctx context.Context) error {
 		return fmt.Errorf("this build of Kluctl does not have the webui embedded")
 	}
 
-	stores, _, err := createResultStores(ctx, "", cmd.Context, cmd.AllContexts, false)
+	stores, _, err := createResultStores(ctx, "", cmd.Context, cmd.AllContexts, false, cmd.Namespace)
 	if err != nil {
 		return err
 	}

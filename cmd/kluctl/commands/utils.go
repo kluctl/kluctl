@@ -23,7 +23,6 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/repocache"
 	"github.com/kluctl/kluctl/v2/pkg/results"
 	"github.com/kluctl/kluctl/v2/pkg/utils"
-	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -162,8 +161,9 @@ type commandCtx struct {
 	targetCtx *target_context.TargetContext
 	images    *deployment.Images
 
-	resultId    string
-	resultStore results.ResultStore
+	resultId            string
+	resultStore         results.ResultStore
+	resultStoreRequired bool
 }
 
 func withProjectCommandContext(ctx context.Context, args projectTargetCommandArgs, cb func(cmdCtx *commandCtx) error) error {
@@ -226,6 +226,19 @@ func withProjectTargetCommandContext(ctx context.Context, args projectTargetComm
 		return err
 	}
 
+	namespace := args.targetFlags.Namespace
+	if namespace != "" {
+		if err := k8s.ValidateNamespace(namespace); err != nil {
+			return err
+		}
+		if clientConfig == nil && !args.forCompletion {
+			return fmt.Errorf("--namespace requires Kubernetes API discovery and cannot be used offline")
+		}
+		if flags := args.commandResultFlags; flags != nil && flags.CommandResultNamespace != "" && flags.CommandResultNamespace != namespace {
+			return fmt.Errorf("--command-result-namespace must match --namespace in namespace mode")
+		}
+	}
+
 	var k *k8s.K8sCluster
 	var resultStore results.ResultStore
 	if clientConfig != nil {
@@ -240,14 +253,12 @@ func withProjectTargetCommandContext(ctx context.Context, args projectTargetComm
 			s.Failed()
 			return err
 		}
+		k.Namespace = namespace
 		s.Success()
 
-		resultStore, err = buildResultStoreRW(ctx, clientConfig, mapper, args.commandResultFlags, false)
+		resultStore, err = buildResultStoreRW(ctx, clientConfig, mapper, args.commandResultFlags, namespace, false)
 		if err != nil {
-			if !errors.IsForbidden(err) {
-				return err
-			}
-			status.Warningf(ctx, "Not enough permissions to write to the result store.")
+			return err
 		}
 	}
 
@@ -263,10 +274,11 @@ func withProjectTargetCommandContext(ctx context.Context, args projectTargetComm
 		}
 	}
 	cmdCtx := &commandCtx{
-		targetCtx:   targetCtx,
-		images:      images,
-		resultId:    commandResultId,
-		resultStore: resultStore,
+		targetCtx:           targetCtx,
+		images:              images,
+		resultId:            commandResultId,
+		resultStore:         resultStore,
+		resultStoreRequired: namespace != "" || (args.commandResultFlags != nil && args.commandResultFlags.CommandResultNamespace != ""),
 	}
 
 	return cb(cmdCtx)
@@ -322,7 +334,7 @@ func buildResultStoreRO(ctx context.Context, restConfig *rest.Config, mapper met
 	return resultStore, nil
 }
 
-func buildResultStoreRW(ctx context.Context, restConfig *rest.Config, mapper meta.RESTMapper, flags *args.CommandResultFlags, startCleanup bool) (results.ResultStore, error) {
+func buildResultStoreRW(ctx context.Context, restConfig *rest.Config, mapper meta.RESTMapper, flags *args.CommandResultFlags, namespace string, startCleanup bool) (results.ResultStore, error) {
 	if flags == nil || !flags.WriteCommandResult {
 		return nil, nil
 	}
@@ -334,7 +346,20 @@ func buildResultStoreRW(ctx context.Context, restConfig *rest.Config, mapper met
 		return nil, err
 	}
 
-	resultStore, err := results.NewResultStoreSecrets(ctx, restConfig, c, true, flags.CommandResultNamespace, flags.KeepCommandResultsCount, flags.KeepValidateResultsCount)
+	resultNamespace := flags.CommandResultNamespace
+	if resultNamespace == "" {
+		resultNamespace = namespace
+		if resultNamespace == "" {
+			resultNamespace = "kluctl-results"
+		}
+	}
+	if err := k8s.ValidateNamespace(resultNamespace); err != nil {
+		return nil, err
+	}
+	resultStore, err := results.NewResultStoreSecretsWithOptions(ctx, restConfig, c, results.ResultStoreSecretsOptions{
+		Namespace: resultNamespace, DeploymentNamespace: namespace, AllowWrite: true,
+		KeepCommandResultsCount: flags.KeepCommandResultsCount, KeepValidateResultsCount: flags.KeepValidateResultsCount,
+	})
 	if err != nil {
 		return nil, err
 	}
