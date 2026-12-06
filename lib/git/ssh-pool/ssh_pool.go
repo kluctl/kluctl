@@ -2,9 +2,6 @@ package ssh_pool
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"sync"
 	"time"
@@ -21,14 +18,19 @@ type SshPool struct {
 	MaxAge      time.Duration
 	MaxErrorAge time.Duration
 
-	pool map[string]*poolEntry
+	pool map[poolKey]*poolEntry
 
 	m sync.Mutex
 }
 
+type poolKey struct {
+	addr     string
+	user     string
+	authHash string
+}
+
 type poolEntry struct {
-	hash string
-	addr string
+	key poolKey
 
 	sessionCount int
 	time         time.Time
@@ -64,7 +66,7 @@ func (p *SshPool) GetSession(ctx context.Context, host string, port int, auth au
 			return nil, err
 		} else {
 			// retry with a fresh connection
-			client, err := p.newClient(ctx, pe.addr, auth)
+			client, err := p.newClient(ctx, pe.key.addr, auth)
 			if err != nil {
 				// make the pool entry expire earlier and return errors until then
 				pe.err = err
@@ -91,7 +93,7 @@ func (p *SshPool) GetSession(ctx context.Context, host string, port int, auth au
 }
 
 func (p *SshPool) init() {
-	p.pool = map[string]*poolEntry{}
+	p.pool = map[poolKey]*poolEntry{}
 	if p.MaxAge == 0 {
 		p.MaxAge = defaultMaxAge
 	}
@@ -103,7 +105,7 @@ func (p *SshPool) init() {
 func (p *SshPool) getLockedPoolEntry(ctx context.Context, host string, port int, auth auth.AuthMethodAndCA) (*poolEntry, bool, error) {
 	addr := getHostWithPort(host, port)
 
-	h, err := p.buildHash(ctx, addr, auth)
+	key, err := buildPoolKey(ctx, addr, auth)
 	if err != nil {
 		return nil, false, err
 	}
@@ -114,15 +116,14 @@ func (p *SshPool) getLockedPoolEntry(ctx context.Context, host string, port int,
 	if p.pool == nil {
 		p.init()
 	}
-	pe := p.pool[h]
+	pe := p.pool[key]
 	if pe == nil {
 		isNew = true
 		pe = &poolEntry{
-			hash: h,
-			addr: addr,
+			key:  key,
 			time: time.Now(),
 		}
-		p.pool[h] = pe
+		p.pool[key] = pe
 	}
 	p.m.Unlock()
 
@@ -170,7 +171,7 @@ func (p *SshPool) startExpire(pe *poolEntry) {
 		}
 
 		p.m.Lock()
-		delete(p.pool, pe.hash)
+		delete(p.pool, pe.key)
 		p.m.Unlock()
 
 		pe.m.Lock()
@@ -215,29 +216,23 @@ func (p *SshPool) newClient(ctx context.Context, addr string, auth auth.AuthMeth
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
-func (p *SshPool) buildHash(ctx context.Context, addr string, auth auth.AuthMethodAndCA) (string, error) {
+func buildPoolKey(ctx context.Context, addr string, auth auth.AuthMethodAndCA) (poolKey, error) {
 	if auth.BuildSSHClientConfig == nil {
-		return "", fmt.Errorf("auth has no BuildSSHClientConfig")
+		return poolKey{}, fmt.Errorf("auth has no BuildSSHClientConfig")
 	}
 	if auth.Hash == nil {
-		// this should not happen
-		return "", fmt.Errorf("auth has no Hash")
+		return poolKey{}, fmt.Errorf("auth has no Hash")
 	}
 
 	config, err := auth.BuildSSHClientConfig(ctx)
 	if err != nil {
-		return "", err
+		return poolKey{}, err
 	}
 
-	h := sha256.New()
-	_ = binary.Write(h, binary.LittleEndian, addr)
-	_ = binary.Write(h, binary.LittleEndian, config.User)
-
-	h2, err := auth.Hash()
+	authHash, err := auth.Hash()
 	if err != nil {
-		return "", err
+		return poolKey{}, err
 	}
-	_ = binary.Write(h, binary.LittleEndian, h2)
 
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return poolKey{addr: addr, user: config.User, authHash: string(authHash)}, nil
 }
