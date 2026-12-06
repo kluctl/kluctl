@@ -38,6 +38,7 @@ type KluctlDeploymentReconciler struct {
 	ControllerNamespace   string
 	DefaultServiceAccount string
 	UseSystemPython       bool
+	ExperimentalMiniJinja bool
 	DryRun                bool
 
 	SshPool *ssh_pool.SshPool

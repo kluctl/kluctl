@@ -166,7 +166,13 @@ Parse the given string and return a time object. The string must be in ISO time.
 The object has the same members as described in [time.now()](#timenow).
 
 ### time.second, time.minute, time.hour
-Represents a time delta to be used with `t + delta` and `t - delta`. Example
+Represents a time delta to be used with `t + delta` and `t - delta` in Python Jinja2. Example:
 ```
 {{ time.now() + time.minute * 10 }}
+```
+
+With the [experimental MiniJinja engine](./README.md#experimental-minijinja-engine), use `t.add(delta)` or
+`t.subtract(delta)` instead:
+```
+{{ time.now().add(time.minute * 10) }}
 ```

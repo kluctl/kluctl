@@ -178,6 +178,7 @@ func (cmd *controllerRunCmd) Run(ctx context.Context) error {
 		DefaultServiceAccount: cmd.DefaultServiceAccount,
 		DryRun:                cmd.DryRun,
 		UseSystemPython:       globalFlags.UseSystemPython,
+		ExperimentalMiniJinja: globalFlags.ExperimentalMinijinja,
 		RestConfig:            restConfig,
 		ApiReader:             mgr.GetAPIReader(),
 		Client:                mgr.GetClient(),

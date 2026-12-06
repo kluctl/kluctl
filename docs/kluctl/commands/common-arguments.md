@@ -21,13 +21,15 @@ These arguments are available for all commands.
 <!-- BEGIN SECTION "deploy" "Global arguments" true -->
 ```
 Global arguments:
-      --cpu-profile string               Enable CPU profiling and write the result to the given path
-      --debug[=true|false]               Enable debug logging
-      --gops-agent[=true|false]          Start gops agent in the background
-      --gops-agent-addr string           Specify the address:port to use for the gops agent (default "127.0.0.1:0")
-      --no-color[=true|false]            Disable colored output
-      --no-update-check[=true|false]     Disable update check on startup
-      --use-system-python[=true|false]   Use the system Python instead of the embedded Python.
+      --cpu-profile string                    Enable CPU profiling and write the result to the given path
+      --debug[=true|false]                    Enable debug logging
+      --experimental-minijinja[=true|false]   Use the experimental MiniJinja engine instead of Python Jinja2.
+      --gops-agent[=true|false]               Start gops agent in the background
+      --gops-agent-addr string                Specify the address:port to use for the gops agent (default
+                                              "127.0.0.1:0")
+      --no-color[=true|false]                 Disable colored output
+      --no-update-check[=true|false]          Disable update check on startup
+      --use-system-python[=true|false]        Use the system Python instead of the embedded Python.
 
 ```
 <!-- END SECTION -->

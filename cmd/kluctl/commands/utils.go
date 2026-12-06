@@ -104,7 +104,11 @@ func withKluctlProjectFromArgs(ctx context.Context, kubeconfigFlags *args.Kubeco
 	}
 
 	globalFlags := getCobraGlobalFlags(ctx)
-	j2, err := kluctl_jinja2.NewKluctlJinja2(ctx, strictTemplates, globalFlags.UseSystemPython)
+	j2, err := kluctl_jinja2.NewRenderer(ctx, kluctl_jinja2.RendererOptions{
+		Strict:                strictTemplates,
+		UseSystemPython:       globalFlags.UseSystemPython,
+		ExperimentalMiniJinja: globalFlags.ExperimentalMinijinja,
+	})
 	if err != nil {
 		return err
 	}

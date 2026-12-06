@@ -28,6 +28,11 @@ Tests are separated between unit tests (found in-tree next to the tested code) a
 Running `make test` will run all these tests. To only run unit tests, run `make test-unit`. To only run e2e tests, run
 `make test-e2e`.
 
+Run `make test-e2e-minijinja` to run the E2E suite (including GitOps) with the experimental MiniJinja engine
+instead of Python Jinja2. To select the same engine for a subset of the suite, set
+`KLUCTL_EXPERIMENTAL_MINIJINJA=true`, for example `KLUCTL_EXPERIMENTAL_MINIJINJA=true make test-e2e-gitops`.
+Tests that specifically check the embedded or system Python are skipped in this mode.
+
 e2e tests rely on kubebuilders `envtest` package and thus also require `setup-envtest` and dependent binaries
 (e.g. kube-apiserver) to be available as well. The Makefile will take care of downloading these if required.
 
