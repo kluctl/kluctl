@@ -114,8 +114,12 @@ replace-commands-help: ## Replace commands help in docs
 	go run ./internal/replace-commands-help --docs-dir ./docs/kluctl/commands
 
 LYCHEE_VERSION=0.24.2
-markdown-link-check: ## Check markdown files for dead links
-	docker run --init -i --rm -w /input -v ${PWD}:/input:ro lycheeverse/lychee:$(LYCHEE_VERSION) -- README.md docs install
+.PHONY: markdown-link-check markdown-link-check-offline
+markdown-link-check: ## Check local and external links in Markdown files
+markdown-link-check-offline: ## Check local links and anchors in Markdown files without network requests
+markdown-link-check-offline: LYCHEE_FLAGS = --offline
+markdown-link-check markdown-link-check-offline:
+	docker run --init -i --rm -w /input -v "$(CURDIR):/input:ro" lycheeverse/lychee:$(LYCHEE_VERSION) $(LYCHEE_FLAGS) -- README.md docs install
 
 ##@ Build
 
