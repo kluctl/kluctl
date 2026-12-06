@@ -33,9 +33,9 @@ jobs:
 
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
           go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
-      - name: Check links on changed files
-        run: |
-          make markdown-link-check
+      # The scheduled link check covers external URLs without blocking this job on network failures.
+      - name: Check local documentation links
+        run: make markdown-link-check-offline
       - name: Verify go.mod and go.sum are clean
         run: |
           go mod tidy
