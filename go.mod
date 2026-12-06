@@ -54,7 +54,7 @@ require (
 	github.com/hexops/gotextdiff v1.0.3
 	github.com/huandu/xstrings v1.6.7
 	github.com/jinzhu/copier v0.4.0
-	github.com/kluctl/go-embed-python v0.0.0-3.14.10-20261110-1
+	github.com/kluctl/go-embed-python v0.0.0-3.15.2-20261110-1
 	github.com/kluctl/kluctl/lib v0.0.0
 	github.com/ohler55/ojg v1.28.10
 	github.com/onsi/gomega v1.44.0
