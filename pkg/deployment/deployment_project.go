@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
+	"github.com/kluctl/kluctl/lib/status"
 	"github.com/kluctl/kluctl/lib/yaml"
 	"github.com/kluctl/kluctl/v2/pkg/kluctl_project"
 	"github.com/kluctl/kluctl/v2/pkg/types"
@@ -113,6 +114,9 @@ func (p *DeploymentProject) processConfig() error {
 		}
 		if item.RenderedInclude != nil {
 			return fmt.Errorf("renderedInclude is not allowed here")
+		}
+		if item.Barrier && (item.Path != nil || item.Include != nil || item.Git != nil || item.Oci != nil || len(item.DeleteObjects) != 0) {
+			status.Deprecation(p.ctx.Ctx, "mixed-deployment-barrier", "Combining 'barrier: true' with 'path', 'include', 'git', 'oci' or 'deleteObjects' in the same deployment item is deprecated and will be removed in an upcoming Kluctl release. Move the barrier to a separate entry immediately after that item.")
 		}
 	}
 

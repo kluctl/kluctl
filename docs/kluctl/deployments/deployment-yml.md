@@ -239,6 +239,19 @@ If no custom message is provided, the barrier will be created without a specific
 
 When viewing the `kluctl deploy` status, the custom message, if provided, will be displayed along with default barrier information.
 
+Combining `barrier: true` with `path`, `include`, `git`, `oci`, or `deleteObjects` in the same entry is deprecated.
+To preserve the order, move the barrier to a separate entry immediately after that item. For example, if the `nginx`
+entry currently has `barrier: true`, write it as:
+
+```yaml
+deployments:
+- path: nginx
+- barrier: true
+```
+
+This waits for `nginx` and earlier deployments to finish before starting later ones. You can still set `message`
+or `waitReadinessObjects` on a barrier entry.
+
 ### waitReadiness
 `waitReadiness` can be set on all deployment items. If set to `true`, Kluctl will wait for readiness of each individual object
 of the current deployment item. Readiness is defined in [readiness](./readiness.md).
