@@ -53,7 +53,8 @@ type GlobalFlags struct {
 	GopsAgent     bool   `group:"global" help:"Start gops agent in the background"`
 	GopsAgentAddr string `group:"global" help:"Specify the address:port to use for the gops agent" default:"127.0.0.1:0"`
 
-	UseSystemPython bool `group:"global" help:"Use the system Python instead of the embedded Python."`
+	UseSystemPython       bool `group:"global" help:"Use the system Python instead of the embedded Python."`
+	ExperimentalMinijinja bool `group:"global" help:"Use the experimental MiniJinja engine instead of Python Jinja2."`
 }
 
 type cli struct {
@@ -369,6 +370,9 @@ composed of multiple smaller parts (Helm/Kustomize/...) in a manageable and unif
 			if err != nil {
 				return err
 			}
+		}
+		if root.ExperimentalMinijinja {
+			status2.Warning(cmd.Context(), "Using the experimental MiniJinja renderer. Rendered output may differ from Python Jinja2.")
 		}
 		return nil
 	}

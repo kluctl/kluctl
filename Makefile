@@ -102,6 +102,10 @@ test-lib: ## Run lib tests.
 test-e2e: envtest ## Run all e2e tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir=$(LOCALBIN) -p path | $(PATHCONF))" go test $(RACE) ./e2e -timeout 15m -coverprofile cover.out -test.v
 
+.PHONY: test-e2e-minijinja
+test-e2e-minijinja: export KLUCTL_EXPERIMENTAL_MINIJINJA = true
+test-e2e-minijinja: test-e2e ## Run all e2e tests with MiniJinja instead of Python Jinja2.
+
 .PHONY: test-e2e-non-gitops
 test-e2e-non-gitops: envtest ## Run non-gitops e2e tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir=$(LOCALBIN) -p path | $(PATHCONF))" go test $(RACE) ./e2e -timeout 15m -coverprofile cover.out -test.v -skip 'TestGitOps.*'

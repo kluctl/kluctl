@@ -1,18 +1,24 @@
 package jinja2
 
-import "github.com/kluctl/go-embed-python/python"
+import (
+	"maps"
+	"slices"
 
-type jinja2Options struct {
+	"github.com/kluctl/go-embed-python/python"
+)
+
+// RenderOptions contains the effective options for a batch of render jobs.
+type RenderOptions struct {
 	DebugTrace   bool `json:"debugTrace"`
 	NonStrict    bool `json:"nonStrict"`
 	TrimBlocks   bool `json:"trimBlocks"`
 	LstripBlocks bool `json:"lstripBlocks"`
 
-	SearchDirs []string       `json:"searchDirs"`
-	Globals    map[string]any `json:"globals"`
+	SearchDirs []string       `json:"searchDirs,omitempty"`
+	Globals    map[string]any `json:"globals,omitempty"`
 
-	Filters    map[string]string `json:"filters"`
-	Extensions []string          `json:"extensions"`
+	Filters    map[string]string `json:"filters,omitempty"`
+	Extensions []string          `json:"extensions,omitempty"`
 
 	// not passed to renderer
 	python                 python.Python
@@ -23,64 +29,77 @@ type jinja2Options struct {
 	traceJsonReceive       func(map[string]any)
 }
 
-type Jinja2Opt func(o *jinja2Options)
+type Jinja2Opt func(o *RenderOptions)
+
+func (j *Jinja2) resolveOptions(opts []Jinja2Opt) RenderOptions {
+	o := j.defaultOptions
+	o.Globals = maps.Clone(o.Globals)
+	o.Filters = maps.Clone(o.Filters)
+	o.Extensions = slices.Clone(o.Extensions)
+	o.SearchDirs = slices.Clone(o.SearchDirs)
+	o.pythonPath = slices.Clone(o.pythonPath)
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
 
 func WithDebugTrace(debugTrace bool) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.DebugTrace = debugTrace
 	}
 }
 
 func WithPython(p python.Python) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.python = p
 	}
 }
 
 func WithPythonPath(p string) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.pythonPath = append(o.pythonPath, p)
 	}
 }
 
 func WithEmbeddedExtractDir(p string) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.embeddedExtractDir = p
 	}
 }
 
 func WithStrict(strict bool) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.NonStrict = !strict
 	}
 }
 
 func WithTrimBlocks(trimBlocks bool) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.TrimBlocks = trimBlocks
 	}
 }
 
 func WithLStripBlocks(lstripBlocks bool) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.LstripBlocks = lstripBlocks
 	}
 }
 
 func WithSearchDir(dir string) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.SearchDirs = append(o.SearchDirs, dir)
 	}
 }
 
 func WithSearchDirs(dirs []string) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.SearchDirs = append(o.SearchDirs, dirs...)
 	}
 }
 
 func WithGlobal(k string, v any) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		if o.Globals == nil {
 			o.Globals = make(map[string]any)
 		}
@@ -89,7 +108,7 @@ func WithGlobal(k string, v any) Jinja2Opt {
 }
 
 func WithGlobals(globals map[string]any) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		if o.Globals == nil {
 			o.Globals = make(map[string]any)
 		}
@@ -100,7 +119,7 @@ func WithGlobals(globals map[string]any) Jinja2Opt {
 }
 
 func WithTemplateIgnoreRootDir(dir string) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.templateIgnoreRootPath = dir
 	}
 }
@@ -122,7 +141,7 @@ func WithTemplateIgnoreRootDir(dir string) Jinja2Opt {
 //
 //	WithFilter("add:my_add", "def my_add(x, y): return x + y")
 func WithFilter(name string, code string) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		if o.Filters == nil {
 			o.Filters = make(map[string]string)
 		}
@@ -132,19 +151,19 @@ func WithFilter(name string, code string) Jinja2Opt {
 }
 
 func WithExtension(e string) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.Extensions = append(o.Extensions, e)
 	}
 }
 
 func WithTraceJsonSend(f func(map[string]any)) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.traceJsonSend = f
 	}
 }
 
 func WithTraceJsonReceive(f func(map[string]any)) Jinja2Opt {
-	return func(o *jinja2Options) {
+	return func(o *RenderOptions) {
 		o.traceJsonReceive = f
 	}
 }

@@ -3,6 +3,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/kluctl/kluctl/v2/cmd/kluctl/commands"
@@ -11,6 +12,11 @@ import (
 
 func isCallKluctl() bool {
 	return os.Getenv("CALL_KLUCTL") == "true"
+}
+
+func useMiniJinja() bool {
+	enabled, _ := strconv.ParseBool(os.Getenv("KLUCTL_EXPERIMENTAL_MINIJINJA"))
+	return enabled
 }
 
 func TestMain(m *testing.M) {

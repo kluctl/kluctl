@@ -15,7 +15,6 @@ require (
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/gobwas/glob v1.1.0
 	github.com/hashicorp/go-multierror v1.1.1
-	github.com/jinzhu/copier v0.4.0
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/kluctl/go-embed-python v0.0.0-3.14.10-20261110-1
 	github.com/mitchellh/reflectwalk v1.0.2
