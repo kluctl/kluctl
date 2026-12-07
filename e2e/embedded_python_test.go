@@ -40,7 +40,8 @@ func TestEmbeddedPython(t *testing.T) {
 	p.SetEnv("KLUCTL_TEST_JINJA2_CACHE", "1")
 
 	addConfigMapDeployment(p, "cm", map[string]string{
-		"k": `{{ "magic" }}{{ 40 + 2 }}`,
+		"k":       `{{ "magic" }}{{ 40 + 2 }}`,
+		"rounded": `rounded-{{ 2.5 | round }}`,
 	}, resourceOpts{
 		name:      "cm",
 		namespace: p.TestSlug(),
@@ -49,6 +50,9 @@ func TestEmbeddedPython(t *testing.T) {
 	stdout, stderr := p.KluctlProcessMust(t, "render", "--print-all")
 	assert.Contains(t, stdout, "magic42")
 	assert.NotContains(t, stderr, "Using the experimental MiniJinja renderer")
+	assert.Contains(t, stdout, "rounded-2.0")
+	assert.Contains(t, stderr, "the rendered YAML differs")
+	assert.Contains(t, stderr, "https://github.com/kluctl/kluctl/issues")
 
 	des, err := os.ReadDir(filepath.Join(cacheDir, "go-embed-jinja2"))
 	assert.NoError(t, err)

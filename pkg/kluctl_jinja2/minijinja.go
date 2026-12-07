@@ -15,7 +15,7 @@ import (
 	"github.com/mitsuhiko/minijinja/minijinja-go/v2/value"
 )
 
-func newMiniJinjaRenderer(ctx context.Context) jinja2.RenderFunc {
+func newMiniJinjaRenderer(ctx context.Context, shadow bool) jinja2.RenderFunc {
 	return func(jobs []*jinja2.RenderJob, isString bool, opts jinja2.RenderOptions) error {
 		if len(opts.Filters) != 0 || len(opts.Extensions) != 0 {
 			return fmt.Errorf("MiniJinja does not support Python filters or extensions")
@@ -46,7 +46,7 @@ func newMiniJinjaRenderer(ctx context.Context) jinja2.RenderFunc {
 		}
 		// As in Jinja2, the Kluctl extensions take precedence over project
 		// globals, such as the images variable for fixed image definitions.
-		registerFunctions(env, loader)
+		registerFunctions(env, loader, shadow)
 		registerFilters(env)
 		registerTime(env)
 		registerImages(env)

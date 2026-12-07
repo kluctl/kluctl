@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/kluctl/go-embed-python/embed_util"
@@ -23,7 +24,7 @@ type RendererOptions struct {
 // NewRenderer selects the templating engine for a CLI command or reconciliation.
 func NewRenderer(ctx context.Context, opts RendererOptions) (*jinja2.Jinja2, error) {
 	if opts.ExperimentalMiniJinja {
-		return jinja2.NewWithRenderer(newMiniJinjaRenderer(ctx), jinja2.WithStrict(opts.Strict)), nil
+		return jinja2.NewWithRenderer(newMiniJinjaRenderer(ctx, false), jinja2.WithStrict(opts.Strict)), nil
 	}
 	return NewKluctlJinja2(ctx, opts.Strict, opts.UseSystemPython)
 }
@@ -47,14 +48,25 @@ func NewKluctlJinja2(ctx context.Context, strict bool, useSystemPython bool) (*j
 		systemPython = python.NewPython()
 	}
 
+	pythonExtensions := []string{
+		"jinja2.ext.loopcontrols",
+		"go_jinja2.ext.kluctl",
+		"go_jinja2.ext.time",
+		"ext.images_ext.ImagesExtension",
+	}
+	shadow := newMiniJinjaRenderer(ctx, true)
 	return jinja2.NewJinja2("kluctl",
 		parallelism,
 		jinja2.WithPython(systemPython),
 		jinja2.WithStrict(strict),
-		jinja2.WithExtension("jinja2.ext.loopcontrols"),
-		jinja2.WithExtension("go_jinja2.ext.kluctl"),
-		jinja2.WithExtension("go_jinja2.ext.time"),
-		jinja2.WithExtension("ext.images_ext.ImagesExtension"),
+		jinja2.WithRendererWrapper(func(renderPython jinja2.RenderFunc) jinja2.RenderFunc {
+			primary := func(jobs []*jinja2.RenderJob, isString bool, opts jinja2.RenderOptions) error {
+				// MiniJinja already has native equivalents for these extensions.
+				opts.Extensions = slices.Concat(pythonExtensions, opts.Extensions)
+				return renderPython(jobs, isString, opts)
+			}
+			return compareRenderers(ctx, primary, shadow)
+		}),
 		jinja2.WithPythonPath(extSrc.GetExtractedPath()),
 		jinja2.WithEmbeddedExtractDir(tmpDir),
 	)

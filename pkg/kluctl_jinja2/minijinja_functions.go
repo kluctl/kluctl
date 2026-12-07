@@ -18,7 +18,7 @@ import (
 	"github.com/ohler55/ojg/jp"
 )
 
-func registerFunctions(env *mj.Environment, loader *miniJinjaLoader) {
+func registerFunctions(env *mj.Environment, loader *miniJinjaLoader, shadow bool) {
 	addFunction(env, "render", boundFunc(renderTemplateString, "string"))
 	addFunction(env, "get_var", boundFunc(getVar, "path", "default"))
 	addFunction(env, "merge_dict", boundFunc(mergeDict, "a", "b", "clone"))
@@ -27,7 +27,9 @@ func registerFunctions(env *mj.Environment, loader *miniJinjaLoader) {
 		return value.Undefined(), mj.NewError(mj.ErrInvalidOperation, args[0].String())
 	}, "msg"))
 	addFunction(env, "debug_print", boundFunc(func(_ *mj.State, args []value.Value) (value.Value, error) {
-		fmt.Fprintln(os.Stderr, "debug_print: "+args[0].String())
+		if !shadow {
+			fmt.Fprintln(os.Stderr, "debug_print: "+args[0].String())
+		}
 		return value.FromString(""), nil
 	}, "msg"))
 
