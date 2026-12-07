@@ -33,13 +33,7 @@ func TestHooksAbortOnError(t *testing.T) {
 		"kluctl.io/hook-weight": "2",
 	}}, false, "pre-deploy", "")
 
-	s.clearSeenConfigmaps()
-	s.incRunCount()
-	_, stderr, err := s.p.Kluctl(t, "deploy", "--yes", "-t", "test", "--abort-on-error")
+	stderr, err := s.deployAndAssertConfigMaps(t, []string{"hook1"}, "--abort-on-error")
 	assert.Error(t, err)
 	assert.Contains(t, stderr, "timed out while waiting for readiness of")
-
-	// hook1 was applied (and then timed out), but hook2 and cm1 must not have been
-	// applied anymore
-	assert.Equal(t, []string{"hook1"}, s.seenConfigMaps)
 }
