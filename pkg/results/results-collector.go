@@ -3,12 +3,14 @@ package results
 import (
 	"context"
 	"fmt"
-	kluctlv1 "github.com/kluctl/kluctl/v2/api/v1beta1"
-	"github.com/kluctl/kluctl/v2/pkg/types/result"
-	"k8s.io/apimachinery/pkg/types"
+	"slices"
 	"sort"
 	"sync"
 	"time"
+
+	kluctlv1 "github.com/kluctl/kluctl/v2/api/v1beta1"
+	"github.com/kluctl/kluctl/v2/pkg/types/result"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 type ResultsCollector struct {
@@ -23,7 +25,7 @@ type ResultsCollector struct {
 	validateResultWatches   []*validateResultWatchEntry
 
 	kluctlDeployments       map[types.UID]kluctlDeploymentEntry
-	kluctlDeploymentWatches []*kluctlDeploymentWatchEntry
+	kluctlDeploymentWatches []*resultWatch[WatchKluctlDeploymentEvent]
 
 	mutex sync.Mutex
 }
@@ -45,16 +47,66 @@ type kluctlDeploymentEntry struct {
 
 type commandResultWatchEntry struct {
 	options ListResultSummariesOptions
-	ch      chan WatchCommandResultSummaryEvent
+	*resultWatch[WatchCommandResultSummaryEvent]
 }
 
 type validateResultWatchEntry struct {
 	options ListResultSummariesOptions
-	ch      chan WatchValidateResultSummaryEvent
+	*resultWatch[WatchValidateResultSummaryEvent]
 }
 
-type kluctlDeploymentWatchEntry struct {
-	ch chan WatchKluctlDeploymentEvent
+// resultWatch queues events under the collector mutex, but delivers them without
+// holding it. Consumers can register multiple watches before reading any of them.
+type resultWatch[T any] struct {
+	ch      chan T
+	ready   chan struct{}
+	pending []T
+}
+
+func newResultWatch[T any](rc *ResultsCollector) (*resultWatch[T], context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &resultWatch[T]{ch: make(chan T), ready: make(chan struct{}, 1)}
+	go func() {
+		defer close(w.ch)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.ready:
+				rc.mutex.Lock()
+				batch := w.pending
+				w.pending = nil
+				rc.mutex.Unlock()
+				for _, event := range batch {
+					select {
+					case <-ctx.Done():
+						return
+					case w.ch <- event:
+					}
+				}
+			}
+		}
+	}()
+	return w, cancel
+}
+
+func (w *resultWatch[T]) enqueue(event T) {
+	w.pending = append(w.pending, event)
+	select {
+	case w.ready <- struct{}{}:
+	default:
+	}
+}
+
+func removeWatch[T comparable](rc *ResultsCollector, watches *[]T, watch T, stop context.CancelFunc) context.CancelFunc {
+	return func() {
+		rc.mutex.Lock()
+		if i := slices.Index(*watches, watch); i >= 0 {
+			*watches = slices.Delete(*watches, i, i+1)
+		}
+		rc.mutex.Unlock()
+		stop()
+	}
 }
 
 func NewResultsCollector(ctx context.Context, stores []ResultStore) *ResultsCollector {
@@ -190,7 +242,7 @@ func (rc *ResultsCollector) handleCommandResultUpdate(store ResultStore, event W
 
 	for _, w := range rc.commandResultWatches {
 		if FilterProject(event.Summary.ProjectKey, w.options.ProjectFilter) {
-			w.ch <- event
+			w.enqueue(event)
 		}
 	}
 }
@@ -213,7 +265,7 @@ func (rc *ResultsCollector) handleValidateResultUpdate(store ResultStore, event 
 
 	for _, w := range rc.validateResultWatches {
 		if FilterProject(event.Summary.ProjectKey, w.options.ProjectFilter) {
-			w.ch <- event
+			w.enqueue(event)
 		}
 	}
 }
@@ -235,7 +287,7 @@ func (rc *ResultsCollector) handleKluctlDeploymentUpdate(store ResultStore, even
 	}
 
 	for _, w := range rc.kluctlDeploymentWatches {
-		w.ch <- event
+		w.enqueue(event)
 	}
 }
 
@@ -271,46 +323,15 @@ func (rc *ResultsCollector) WatchCommandResultSummaries(options ListResultSummar
 	rc.mutex.Lock()
 	defer rc.mutex.Unlock()
 
-	isCancelled := false
-
-	w := &commandResultWatchEntry{
-		options: options,
-		ch:      make(chan WatchCommandResultSummaryEvent),
+	watch, stop := newResultWatch[WatchCommandResultSummaryEvent](rc)
+	w := &commandResultWatchEntry{options: options, resultWatch: watch}
+	for _, se := range rc.commandResultSummaries {
+		if FilterProject(se.summary.ProjectKey, options.ProjectFilter) {
+			w.enqueue(WatchCommandResultSummaryEvent{Summary: se.summary})
+		}
 	}
-
-	go func() {
-		rc.mutex.Lock()
-		defer rc.mutex.Unlock()
-
-		if isCancelled {
-			return
-		}
-
-		for _, se := range rc.commandResultSummaries {
-			if FilterProject(se.summary.ProjectKey, options.ProjectFilter) {
-				w.ch <- WatchCommandResultSummaryEvent{
-					Summary: se.summary,
-				}
-			}
-		}
-
-		rc.commandResultWatches = append(rc.commandResultWatches, w)
-	}()
-
-	cancel := func() {
-		rc.mutex.Lock()
-		isCancelled = true
-		for i, w2 := range rc.commandResultWatches {
-			if w2 == w {
-				rc.commandResultWatches = append(rc.commandResultWatches[:i], rc.commandResultWatches[i+1:]...)
-				break
-			}
-		}
-		rc.mutex.Unlock()
-		close(w.ch)
-	}
-
-	return w.ch, cancel, nil
+	rc.commandResultWatches = append(rc.commandResultWatches, w)
+	return w.ch, removeWatch(rc, &rc.commandResultWatches, w, stop), nil
 }
 
 func (rc *ResultsCollector) GetCommandResult(options GetCommandResultOptions) (*result.CommandResult, error) {
@@ -343,46 +364,15 @@ func (rc *ResultsCollector) WatchValidateResultSummaries(options ListResultSumma
 	rc.mutex.Lock()
 	defer rc.mutex.Unlock()
 
-	isCancelled := false
-
-	w := &validateResultWatchEntry{
-		options: options,
-		ch:      make(chan WatchValidateResultSummaryEvent),
+	watch, stop := newResultWatch[WatchValidateResultSummaryEvent](rc)
+	w := &validateResultWatchEntry{options: options, resultWatch: watch}
+	for _, se := range rc.validateResultSummaries {
+		if FilterProject(se.summary.ProjectKey, options.ProjectFilter) {
+			w.enqueue(WatchValidateResultSummaryEvent{Summary: se.summary})
+		}
 	}
-
-	go func() {
-		rc.mutex.Lock()
-		defer rc.mutex.Unlock()
-
-		if isCancelled {
-			return
-		}
-
-		for _, se := range rc.validateResultSummaries {
-			if FilterProject(se.summary.ProjectKey, options.ProjectFilter) {
-				w.ch <- WatchValidateResultSummaryEvent{
-					Summary: se.summary,
-				}
-			}
-		}
-
-		rc.validateResultWatches = append(rc.validateResultWatches, w)
-	}()
-
-	cancel := func() {
-		rc.mutex.Lock()
-		isCancelled = true
-		for i, w2 := range rc.validateResultWatches {
-			if w2 == w {
-				rc.validateResultWatches = append(rc.validateResultWatches[:i], rc.validateResultWatches[i+1:]...)
-				break
-			}
-		}
-		rc.mutex.Unlock()
-		close(w.ch)
-	}
-
-	return w.ch, cancel, nil
+	rc.validateResultWatches = append(rc.validateResultWatches, w)
+	return w.ch, removeWatch(rc, &rc.validateResultWatches, w, stop), nil
 }
 
 func (rc *ResultsCollector) GetValidateResult(options GetValidateResultOptions) (*result.ValidateResult, error) {
@@ -409,41 +399,12 @@ func (rc *ResultsCollector) WatchKluctlDeployments() (<-chan WatchKluctlDeployme
 	rc.mutex.Lock()
 	defer rc.mutex.Unlock()
 
-	isCancelled := false
-
-	w := &kluctlDeploymentWatchEntry{
-		ch: make(chan WatchKluctlDeploymentEvent),
+	w, stop := newResultWatch[WatchKluctlDeploymentEvent](rc)
+	for _, e := range rc.kluctlDeployments {
+		w.enqueue(e.event)
 	}
-
-	go func() {
-		rc.mutex.Lock()
-		defer rc.mutex.Unlock()
-
-		if isCancelled {
-			return
-		}
-
-		for _, e := range rc.kluctlDeployments {
-			w.ch <- e.event
-		}
-
-		rc.kluctlDeploymentWatches = append(rc.kluctlDeploymentWatches, w)
-	}()
-
-	cancel := func() {
-		rc.mutex.Lock()
-		isCancelled = true
-		for i, w2 := range rc.kluctlDeploymentWatches {
-			if w2 == w {
-				rc.kluctlDeploymentWatches = append(rc.kluctlDeploymentWatches[:i], rc.kluctlDeploymentWatches[i+1:]...)
-				break
-			}
-		}
-		rc.mutex.Unlock()
-		close(w.ch)
-	}
-
-	return w.ch, cancel, nil
+	rc.kluctlDeploymentWatches = append(rc.kluctlDeploymentWatches, w)
+	return w.ch, removeWatch(rc, &rc.kluctlDeploymentWatches, w, stop), nil
 }
 
 func (rc *ResultsCollector) GetKluctlDeployment(clusterId string, name string, namespace string) (*kluctlv1.KluctlDeployment, error) {
