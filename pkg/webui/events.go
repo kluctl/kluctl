@@ -116,16 +116,19 @@ func (h *eventsHandler) startEventsWatcher() error {
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
 
-	commandResultsCh, _, err := h.server.store.WatchCommandResultSummaries(results.ListResultSummariesOptions{})
+	commandResultsCh, cancelCommandResults, err := h.server.store.WatchCommandResultSummaries(results.ListResultSummariesOptions{})
 	if err != nil {
 		return err
 	}
-	validateResultsCh, _, err := h.server.store.WatchValidateResultSummaries(results.ListResultSummariesOptions{})
+	validateResultsCh, cancelValidateResults, err := h.server.store.WatchValidateResultSummaries(results.ListResultSummariesOptions{})
 	if err != nil {
+		cancelCommandResults()
 		return err
 	}
-	kluctlDeploymentsCh, _, err := h.server.store.WatchKluctlDeployments()
+	kluctlDeploymentsCh, cancelDeployments, err := h.server.store.WatchKluctlDeployments()
 	if err != nil {
+		cancelCommandResults()
+		cancelValidateResults()
 		return err
 	}
 
@@ -180,6 +183,10 @@ func (h *eventsHandler) startEventsWatcher() error {
 	}
 
 	go func() {
+		defer cancelCommandResults()
+		defer cancelValidateResults()
+		defer cancelDeployments()
+
 		cleanupTimer := time.After(5 * time.Second)
 		for {
 			select {
