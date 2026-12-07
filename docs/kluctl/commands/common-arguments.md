@@ -172,6 +172,9 @@ kluctl deploy --namespace team-a --target production
 kluctl webui run --namespace team-a
 ```
 
+You can also configure [`namespace` on the target](../kluctl-project/targets/README.md#namespace).
+A non-empty `--namespace` value overrides the target setting.
+
 The namespace must exist before Kluctl applies namespaced resources or saves results.
 Kluctl defaults namespaced manifests to `team-a` and rejects those that specify a
 different namespace. Cluster-scoped resources can still be deployed, listed, and
@@ -188,7 +191,7 @@ Command results are stored as Secrets in the same namespace. The writer needs
 `create`, `patch`, `list`, and `delete` on Secrets; the local WebUI needs `list` and
 `watch` on Secrets. Kubernetes RBAC does not restrict those permissions by label:
 they apply to Secrets throughout the namespace. `--command-result-namespace`, if supplied, must match
-`--namespace`. To omit result writes, pass `--write-command-result=false`.
+the effective deployment namespace. To omit result writes, pass `--write-command-result=false`.
 No permissions on `Namespace` objects or `kube-system` are required for projects
 that only manage namespaced resources.
 

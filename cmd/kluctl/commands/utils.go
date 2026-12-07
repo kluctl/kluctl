@@ -230,16 +230,19 @@ func withProjectTargetCommandContext(ctx context.Context, args projectTargetComm
 		return err
 	}
 
-	namespace := args.targetFlags.Namespace
+	namespace, err := p.ResolveTargetNamespace(targetParams.TargetName, args.targetFlags.Namespace)
+	if err != nil {
+		return err
+	}
 	if namespace != "" {
 		if err := k8s.ValidateNamespace(namespace); err != nil {
 			return err
 		}
 		if clientConfig == nil && !args.forCompletion {
-			return fmt.Errorf("--namespace requires Kubernetes API discovery and cannot be used offline")
+			return fmt.Errorf("namespace mode requires Kubernetes API discovery and cannot be used offline")
 		}
 		if flags := args.commandResultFlags; flags != nil && flags.CommandResultNamespace != "" && flags.CommandResultNamespace != namespace {
-			return fmt.Errorf("--command-result-namespace must match --namespace in namespace mode")
+			return fmt.Errorf("--command-result-namespace must match the effective namespace in namespace mode")
 		}
 	}
 

@@ -25,6 +25,7 @@ targets:
 ...
   - name: <target_name>
     context: <context_name>
+    namespace: <namespace_name>
     args:
       arg1: <value1>
       arg2: <value2>
@@ -50,6 +51,11 @@ This field specifies the name of the target. The name must be unique. It is refe
 ## context
 This field specifies the kubectl context of the target cluster. The context must exist in the currently active kubeconfig.
 If this field is omitted, Kluctl will always use the currently active context.
+
+## namespace
+
+This optional field enables [namespace mode](../../commands/common-arguments.md#deploying-with-namespace-only-permissions)
+for the target, just like `--namespace`. A non-empty `--namespace` value overrides the target setting.
 
 ## args
 This fields specifies a map of arguments to be passed to the deployment project when it is rendered. Allowed argument names
