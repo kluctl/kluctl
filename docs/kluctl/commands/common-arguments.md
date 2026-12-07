@@ -192,8 +192,9 @@ Command results are stored as Secrets in the same namespace. The writer needs
 `watch` on Secrets. Kubernetes RBAC does not restrict those permissions by label:
 they apply to Secrets throughout the namespace. `--command-result-namespace`, if supplied, must match
 the effective deployment namespace. To omit result writes, pass `--write-command-result=false`.
-No permissions on `Namespace` objects or `kube-system` are required for projects
-that only manage namespaced resources.
+No permissions on `Namespace` objects are required for projects that only manage
+namespaced resources. Kluctl still tries to read the UID of `kube-system` as the
+cluster ID. If the read is forbidden or the namespace does not exist, the ID stays empty.
 
 <!-- BEGIN SECTION "deploy" "Command Results" true -->
 ```

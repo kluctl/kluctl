@@ -90,9 +90,6 @@ func (k *K8sCluster) ReadWrite() *K8sCluster {
 }
 
 func (k *K8sCluster) GetClusterId() (string, error) {
-	if k.Namespace != "" {
-		return "", nil
-	}
 	var clusterId string
 	_, err := k.clients.withCClientFromPool(k.ctx, true, func(c client.Client) error {
 		var err error

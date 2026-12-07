@@ -166,6 +166,14 @@ func (suite *GitOpsPruneDeleteSuite) TestNamespaceMode() {
 			})
 			kd := suite.waitForCommit(key, getHeadRevision(t, p))
 			require.Equal(t, ns, kd.Status.TargetNamespace)
+			var kubeSystem corev1.Namespace
+			require.NoError(t, suite.k.Client.Get(t.Context(), client.ObjectKey{Name: "kube-system"}, &kubeSystem))
+			require.NotEmpty(t, kubeSystem.UID)
+			require.Equal(t, string(kubeSystem.UID), kd.Status.TargetKey.ClusterId)
+			deployResult, err := kd.Status.GetLastDeployResult()
+			require.NoError(t, err)
+			require.Equal(t, string(kubeSystem.UID), deployResult.ClusterInfo.ClusterId)
+			require.Equal(t, string(kubeSystem.UID), deployResult.TargetKey.ClusterId)
 			assertConfigMapExists(t, suite.k, ns, "workload")
 			assertConfigMapExists(t, suite.k, ns, "orphan")
 
