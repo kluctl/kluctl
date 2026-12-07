@@ -27,6 +27,7 @@ type RenderOptions struct {
 	templateIgnoreRootPath string
 	traceJsonSend          func(map[string]any)
 	traceJsonReceive       func(map[string]any)
+	wrapRenderer           func(RenderFunc) RenderFunc
 }
 
 type Jinja2Opt func(o *RenderOptions)
@@ -42,6 +43,13 @@ func (j *Jinja2) resolveOptions(opts []Jinja2Opt) RenderOptions {
 		opt(&o)
 	}
 	return o
+}
+
+// WithRendererWrapper wraps the renderer after jobs have been preprocessed.
+func WithRendererWrapper(wrap func(RenderFunc) RenderFunc) Jinja2Opt {
+	return func(o *RenderOptions) {
+		o.wrapRenderer = wrap
+	}
 }
 
 func WithDebugTrace(debugTrace bool) Jinja2Opt {

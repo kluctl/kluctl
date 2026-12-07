@@ -183,9 +183,10 @@ func (j *Jinja2) renderJobs(jobs []*RenderJob, isString bool, opts []Jinja2Opt) 
 
 	render := j.render
 	if render == nil {
-		pj := <-j.pj
-		defer func() { j.pj <- pj }()
-		render = pj.render
+		render = j.renderPython
+	}
+	if options.wrapRenderer != nil {
+		render = options.wrapRenderer(render)
 	}
 	if err := render(pending, isString, options); err != nil {
 		return err
@@ -197,6 +198,12 @@ func (j *Jinja2) renderJobs(jobs []*RenderJob, isString bool, opts []Jinja2Opt) 
 		originals[i].Result, originals[i].Error = p.Result, p.Error
 	}
 	return nil
+}
+
+func (j *Jinja2) renderPython(jobs []*RenderJob, isString bool, opts RenderOptions) error {
+	pj := <-j.pj
+	defer func() { j.pj <- pj }()
+	return pj.render(jobs, isString, opts)
 }
 
 func (j *pythonJinja2Renderer) render(jobs []*RenderJob, isString bool, opts RenderOptions) error {
