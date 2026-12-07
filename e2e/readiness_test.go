@@ -1,12 +1,14 @@
 package e2e
 
 import (
-	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/kluctl/kluctl/v2/e2e/test_project"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/stretchr/testify/assert"
-	"testing"
-	"time"
 )
 
 func testWaitReadiness(t *testing.T, fn func(p *test_project.TestProject)) {
@@ -41,9 +43,14 @@ func testWaitReadiness(t *testing.T, fn func(p *test_project.TestProject)) {
 
 	fn(p)
 
-	_, stderr, err := p.Kluctl(t, "deploy", "--yes", "-t", "test", "--timeout", (3 * time.Second).String())
+	stdout, stderr, err := p.Kluctl(t, "deploy", "--yes", "-t", "test", "--timeout", (3 * time.Second).String())
 	assert.Error(t, err)
-	assert.Contains(t, stderr, fmt.Sprintf("context cancelled while waiting for readiness of %s/ConfigMap/cm2", p.TestSlug()))
+	cm2 := p.TestSlug() + "/ConfigMap/cm2"
+	// The deadline can expire between readiness polls or during the GET itself.
+	if !strings.Contains(stderr, "context cancelled while waiting for readiness of "+cm2) {
+		assert.Regexp(t, regexp.QuoteMeta(cm2+`: Get "`)+`[^\r\n]+": context deadline exceeded`, stdout,
+			"expected the deployment deadline to interrupt the readiness wait for %s", cm2)
+	}
 
 	assertConfigMapExists(t, k, p.TestSlug(), "cm1")
 	assertConfigMapExists(t, k, p.TestSlug(), "cm2")
