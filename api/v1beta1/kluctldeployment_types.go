@@ -141,6 +141,12 @@ type KluctlDeploymentSpec struct {
 	// +optional
 	Context *string `json:"context,omitempty"`
 
+	// Namespace enables namespace mode for the deployment, overriding the target's namespace.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+
 	// Args specifies dynamic target args.
 	// +optional
 	// +kubebuilder:pruning:PreserveUnknownFields
@@ -484,6 +490,10 @@ type KluctlDeploymentStatus struct {
 
 	// +optional
 	TargetKey *result.TargetKey `json:"targetKey,omitempty"`
+
+	// TargetNamespace is the resolved namespace mode setting used for finalization.
+	// +optional
+	TargetNamespace string `json:"targetNamespace,omitempty"`
 
 	// +optional
 	LastObjectsHash string `json:"lastObjectsHash,omitempty"`

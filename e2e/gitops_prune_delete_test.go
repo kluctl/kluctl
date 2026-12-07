@@ -5,6 +5,7 @@ import (
 	kluctlv1 "github.com/kluctl/kluctl/v2/api/v1beta1"
 	"github.com/kluctl/kluctl/v2/e2e/test_project"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -119,6 +120,68 @@ data:
 		}, cm)
 		g.Expect(err).To(MatchError("configmaps \"cm2\" not found"))
 	})
+}
+
+func (suite *GitOpsPruneDeleteSuite) TestNamespaceMode() {
+	for _, override := range []bool{false, true} {
+		name := "target"
+		if override {
+			name = "spec-override"
+		}
+		suite.Run(name, func() {
+			t := suite.T()
+			p := test_project.NewTestProject(t)
+			ns := p.TestSlug()
+			otherNS := ns + "-other"
+			createNamespace(t, suite.k, ns)
+			createNamespace(t, suite.k, otherNS)
+
+			targetNS := ns
+			if override {
+				targetNS = otherNS
+			}
+			p.UpdateTarget("test", func(target *uo.UnstructuredObject) {
+				require.NoError(t, target.SetNestedField(targetNS, "namespace"))
+				require.NoError(t, target.SetNestedField(ns, "discriminator"))
+			})
+			addConfigMapDeployment(p, "cm", nil, resourceOpts{name: "workload"})
+			addConfigMapDeployment(p, "orphan", nil, resourceOpts{name: "orphan"})
+
+			// These objects share the same discriminator and field manager. Only
+			// the namespace prevents prune and finalization from deleting them.
+			for _, name := range []string{"workload", "orphan"} {
+				o := createConfigMapObject(nil, resourceOpts{
+					name: name, namespace: otherNS, labels: map[string]string{"kluctl.io/discriminator": ns},
+				})
+				require.NoError(t, suite.k.Client.Patch(t.Context(), o.ToUnstructured(), client.Apply, client.FieldOwner("kluctl")))
+			}
+
+			key := suite.createKluctlDeployment2(p, "test", nil, func(kd *kluctlv1.KluctlDeployment) {
+				kd.Spec.Source.Git = &kluctlv1.ProjectSourceGit{URL: p.GitUrl()}
+				kd.Spec.Prune = true
+				kd.Spec.Delete = true
+				if override {
+					kd.Spec.Namespace = ns
+				}
+			})
+			kd := suite.waitForCommit(key, getHeadRevision(t, p))
+			require.Equal(t, ns, kd.Status.TargetNamespace)
+			assertConfigMapExists(t, suite.k, ns, "workload")
+			assertConfigMapExists(t, suite.k, ns, "orphan")
+
+			p.DeleteKustomizeDeployment("orphan")
+			suite.waitForCommit(key, getHeadRevision(t, p))
+			assertConfigMapNotExists(t, suite.k, ns, "orphan")
+			assertConfigMapExists(t, suite.k, otherNS, "orphan")
+
+			suite.deleteKluctlDeployment(key)
+			require.Eventually(t, func() bool {
+				return suite.getKluctlDeploymentAllowNil(key) == nil
+			}, timeout, time.Second)
+			assertConfigMapNotExists(t, suite.k, ns, "workload")
+			assertConfigMapExists(t, suite.k, otherNS, "workload")
+		})
+	}
 }
 
 func (suite *GitOpsPruneDeleteSuite) doTestDelete(delete bool) {
