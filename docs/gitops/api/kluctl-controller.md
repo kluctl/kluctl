@@ -382,6 +382,18 @@ in the target.</p>
 </tr>
 <tr>
 <td>
+<code>namespace</code><br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Namespace enables namespace mode for the deployment, overriding the target&rsquo;s namespace.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>args</code><br>
 <em>
 k8s.io/apimachinery/pkg/runtime.RawExtension
@@ -882,6 +894,18 @@ in the target.</p>
 </tr>
 <tr>
 <td>
+<code>namespace</code><br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Namespace enables namespace mode for the deployment, overriding the target&rsquo;s namespace.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>args</code><br>
 <em>
 k8s.io/apimachinery/pkg/runtime.RawExtension
@@ -1257,6 +1281,18 @@ github.com/kluctl/kluctl/v2/pkg/types/result.TargetKey
 </td>
 <td>
 <em>(Optional)</em>
+</td>
+</tr>
+<tr>
+<td>
+<code>targetNamespace</code><br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>TargetNamespace is the resolved namespace mode setting used for finalization.</p>
 </td>
 </tr>
 <tr>
