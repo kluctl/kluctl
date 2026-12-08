@@ -84,6 +84,50 @@ func TestMiniJinjaStringReplace(t *testing.T) {
 	}
 }
 
+func TestMiniJinjaStringMethods(t *testing.T) {
+	r := miniRenderer(t, true)
+	for _, tc := range []struct{ template, want string }{
+		{`{{ ' ÄpFeL '.strip().lower() }}`, "äpfel"},
+		{`{{ 'Straße'.upper() }}`, "STRASSE"},
+		{`{{ 'ΟΣ İ'.lower() }}`, "ος i\u0307"},
+		{`{{ 'ßTRAẞE'.capitalize() }}|{{ 'ΟΣ'.capitalize() }}|{{ ''.capitalize() }}`, "Sstraße|Ος|"},
+		{`{{ ' ÄxÄ '.strip(' Ä') }}|{{ '--abc--'.lstrip('-') }}|{{ '--abc--'.rstrip('-') }}`, "x|abc--|--abc"},
+		{`{{ '\u001fhi\u00a0'.strip(none) }}`, "hi"},
+		{`{{ 'refs/heads/main'.removeprefix('refs/heads/').removesuffix('-dev') }}`, "main"},
+		{`{{ 'foo-dev-dev'.removesuffix('-dev') }}`, "foo-dev"},
+		{`{{ 'kluctl.yaml'.endswith(('.yml', '.yaml')) }} {{ 'kluctl.yaml'.startswith('yaml') }}`, "True False"},
+		{`{{ '🙂äbc'.startswith('ä', 1, -1) }} {{ '🙂äbc'.endswith('b', none, -1) }} {{ 'ä'.startswith('', 2) }}`, "True True False"},
+		{`{{ ' \t a\u00a0b\n c '.split() | to_json }}`, `["a", "b", "c"]`},
+		{`{{ ' \t '.split() | to_json }} {{ ''.split(':') | to_json }}`, `[] [""]`},
+		{`{{ ':a::b:'.split(sep=':', maxsplit=2) | to_json }}`, `["", "a", ":b:"]`},
+		{`{{ ' a   b  c  '.split(maxsplit=1) | to_json }}`, `["a", "b  c  "]`},
+		{`{{ ' a   b  c  '.rsplit(none, 1) | to_json }}`, `[" a   b", "c"]`},
+		{`{{ ' a  '.split(maxsplit=0) | to_json }} {{ ' a  '.rsplit(maxsplit=0) | to_json }}`, `["a  "] [" a"]`},
+		{`{{ 'a::b::c'.rsplit('::', 1) | to_json }}`, `["a::b", "c"]`},
+		{`{{ '/'.join(['a', 'b']) }} {{ '-'.join('äö') }} {{ '-'.join([]) }}`, "a/b ä-ö "},
+	} {
+		got, err := r.RenderString(tc.template)
+		require.NoError(t, err, tc.template)
+		require.Equal(t, tc.want, got, tc.template)
+	}
+	for _, tc := range []struct{ template, wantErr string }{
+		{`{{ 'abc'.lower(1) }}`, "expected at most 0 arguments"},
+		{`{{ 'abc'.strip(chars='a') }}`, "takes no keyword arguments"},
+		{`{{ 'abc'.strip(1) }}`, "chars must be a string"},
+		{`{{ 'abc'.startswith(('d', 1)) }}`, "affix must be a string"},
+		{`{{ 'abc'.endswith('c', 1.0) }}`, "string index must be an integer"},
+		{`{{ 'abc'.split('') }}`, "empty separator"},
+		{`{{ 'abc'.split(':', sep=':') }}`, "multiple values for argument"},
+		{`{{ 'abc'.rsplit(maxsplit=none) }}`, "maxsplit must be an integer"},
+		{`{{ '-'.join([1]) }}`, "join item must be a string"},
+		{`{{ '-'.join(1) }}`, "requires an iterable"},
+		{`{{ 42 .lower() }}`, "has no method named lower"},
+	} {
+		_, err := r.RenderString(tc.template)
+		require.ErrorContains(t, err, tc.wantErr, tc.template)
+	}
+}
+
 func TestMiniJinjaFiles(t *testing.T) {
 	r := miniRenderer(t, true)
 	dir := t.TempDir()

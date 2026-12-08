@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	mj "github.com/mitsuhiko/minijinja/minijinja-go/v2"
-	"github.com/mitsuhiko/minijinja/minijinja-go/v2/filters"
 	"github.com/mitsuhiko/minijinja/minijinja-go/v2/value"
 	"go.yaml.in/yaml/v3"
 )
@@ -64,40 +62,6 @@ func registerFilters(env *mj.Environment) {
 		return renderTemplateString(state.(*mj.State), []value.Value{v})
 	})
 	env.AddFilter("slugify", slugify)
-}
-
-func callPythonStringMethod(state *mj.State, receiver value.Value, method string, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
-	if method != "replace" || receiver.Kind() != value.KindString {
-		return value.Undefined(), value.ErrUnknownMethod
-	}
-	if len(args) < 2 {
-		return value.Undefined(), fmt.Errorf("str.replace requires two positional string arguments: old and new")
-	}
-	bound, err := bindArgs(args, kwargs, "old", "new", "count")
-	if err != nil {
-		return value.Undefined(), err
-	}
-	if _, err := stringArg(bound[0], "old"); err != nil {
-		return value.Undefined(), err
-	}
-	if _, err := stringArg(bound[1], "new"); err != nil {
-		return value.Undefined(), err
-	}
-	count := int64(-1)
-	if len(args) == 3 || len(kwargs) != 0 {
-		if n, ok := bound[2].AsInt(); ok && !bound[2].IsActualFloat() {
-			count = max(-1, min(n, math.MaxInt))
-		} else if b, ok := bound[2].AsBool(); ok {
-			count = 0
-			if b {
-				count = 1
-			}
-		} else {
-			return value.Undefined(), fmt.Errorf("str.replace count must be an integer")
-		}
-	}
-	bound[2] = value.FromInt(count)
-	return filters.FilterReplace(state, receiver, bound, nil)
 }
 
 func unaryFilter(fn func(value.Value) (value.Value, error)) mj.FilterFunc {
