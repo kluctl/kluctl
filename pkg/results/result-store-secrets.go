@@ -60,7 +60,7 @@ type ResultStoreSecretsOptions struct {
 	AllowWrite               bool
 	KeepCommandResultsCount  int
 	KeepValidateResultsCount int
-	DeploymentNamespace      string // Limits queries for KluctlDeployments and skips cluster-scoped namespace requests.
+	DeploymentNamespace      string // Limits queries for KluctlDeployments to this namespace.
 	ConnectionKey            string // WebUI-only fallback for routing and grouping; never persisted.
 }
 
@@ -68,13 +68,9 @@ func NewResultStoreSecretsWithOptions(ctx context.Context, config *rest.Config, 
 	if opts.AllowWrite && opts.Namespace == "" {
 		return nil, fmt.Errorf("a result namespace is required when writing results")
 	}
-	clusterKey := ""
-	if opts.DeploymentNamespace == "" {
-		var err error
-		clusterKey, err = k8s.GetClusterId(ctx, client_)
-		if err != nil {
-			return nil, err
-		}
+	clusterKey, err := k8s.GetClusterId(ctx, client_)
+	if err != nil {
+		return nil, err
 	}
 	clusterIdKnown := clusterKey != ""
 	if !clusterIdKnown {

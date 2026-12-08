@@ -165,10 +165,12 @@ func (r *KluctlDeploymentReconciler) patchTargetKey(ctx context.Context, obj *kl
 		Discriminator: targetContext.Target.Discriminator,
 		ClusterId:     clusterId,
 	}
+	namespace := targetContext.SharedContext.K.Namespace
 	// we patch the targetKey immediately so that the webui knows it asap
-	if obj.Status.TargetKey == nil || *obj.Status.TargetKey != newTargetKey {
+	if obj.Status.TargetKey == nil || *obj.Status.TargetKey != newTargetKey || obj.Status.TargetNamespace != namespace {
 		patchErr := r.patchStatus(ctx, key, func(status *kluctlv1.KluctlDeploymentStatus) error {
 			status.TargetKey = &newTargetKey
+			status.TargetNamespace = namespace
 			return nil
 		})
 		if patchErr != nil {
@@ -176,6 +178,7 @@ func (r *KluctlDeploymentReconciler) patchTargetKey(ctx context.Context, obj *kl
 		}
 	}
 	obj.Status.TargetKey = &newTargetKey
+	obj.Status.TargetNamespace = namespace
 	return nil
 }
 

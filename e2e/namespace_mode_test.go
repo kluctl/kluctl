@@ -47,6 +47,7 @@ func TestNamespaceModeRoleOnly(t *testing.T) {
 	p.AddExtraArgs("--kubeconfig", kubeconfig)
 	p.UpdateTarget("test", func(target *uo.UnstructuredObject) {
 		require.NoError(t, target.SetNestedField(ns, "discriminator"))
+		require.NoError(t, target.SetNestedField(ns, "namespace"))
 	})
 
 	addConfigMapDeployment(p, "cm", nil, resourceOpts{name: "workload"})
@@ -56,13 +57,13 @@ func TestNamespaceModeRoleOnly(t *testing.T) {
 
 	p.KluctlMust(t, "deploy", "-t", "test", "--namespace", ns, "--yes", "--dry-run")
 	assertConfigMapNotExists(t, k, ns, "workload")
-	first, _ := p.KluctlMustCommandResult(t, "deploy", "-t", "test", "--namespace", ns, "--yes", "-oyaml")
+	first, _ := p.KluctlMustCommandResult(t, "deploy", "-t", "test", "--yes", "-oyaml")
 	assertConfigMapExists(t, k, ns, "workload")
 	require.Empty(t, first.ClusterInfo.ClusterId)
 	require.Empty(t, first.Warnings)
 
 	p.DeleteKustomizeDeployment("cm")
-	last, _ := p.KluctlMustCommandResult(t, "prune", "-t", "test", "--namespace", ns, "--yes", "--keep-command-results-count=1", "-oyaml")
+	last, _ := p.KluctlMustCommandResult(t, "prune", "-t", "test", "--yes", "--keep-command-results-count=1", "-oyaml")
 	assertConfigMapNotExists(t, k, ns, "workload")
 	assertConfigMapExists(t, k, otherNS, "workload")
 	var secrets corev1.SecretList
@@ -139,6 +140,7 @@ func TestNamespaceModeClusterScoped(t *testing.T) {
 	p.AddExtraArgs("--kubeconfig", getKubeconfigTmpFile(t, k.Kubeconfig))
 	p.UpdateTarget("test", func(target *uo.UnstructuredObject) {
 		require.NoError(t, target.SetNestedField(ns, "discriminator"))
+		require.NoError(t, target.SetNestedField(otherNS, "namespace"))
 	})
 	addConfigMapDeployment(p, "cm", nil, resourceOpts{name: "workload"})
 	addConfigMapDeployment(p, "orphan", nil, resourceOpts{name: "orphan"})

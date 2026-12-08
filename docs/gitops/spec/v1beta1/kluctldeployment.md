@@ -159,6 +159,14 @@ This field is optional and can be omitted if the referenced Kluctl project allow
 `spec.context` will override the context used while deploying. This is equivalent to passing `--context` to
 `kluctl deploy`.
 
+### namespace
+`spec.namespace` enables [namespace mode](../../../kluctl/commands/common-arguments.md#deploying-with-namespace-only-permissions)
+for the deployment, just like `--namespace` on `kluctl deploy`. If omitted, the selected target's
+[`namespace`](../../../kluctl/kluctl-project/targets/README.md#namespace) is used, if configured.
+
+This controls the namespace of the deployed resources, not the namespace of the `KluctlDeployment`
+object or the controller's command result store.
+
 ### deployMode
 By default, the operator will perform a full deployment, which is equivalent to using the `kluctl deploy` command.
 As an alternative, the controller can be instructed to only perform a `kluctl poke-images` command. Please

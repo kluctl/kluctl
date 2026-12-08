@@ -15,6 +15,7 @@ import (
 	"github.com/kluctl/kluctl/v2/e2e/test_project"
 	"github.com/kluctl/kluctl/v2/pkg/webui"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -81,8 +82,11 @@ func TestNamespaceWebUIReconcileUsesSourceContext(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, "context:"+first.Context, sources[firstUID])
-	require.Equal(t, "context:"+second.Context, sources[secondUID])
+	for k, uid := range map[*testutils.EnvTestCluster]types.UID{first: firstUID, second: secondUID} {
+		var kubeSystem corev1.Namespace
+		require.NoError(t, k.Client.Get(t.Context(), client.ObjectKey{Name: "kube-system"}, &kubeSystem))
+		require.Equal(t, string(kubeSystem.UID), sources[uid])
+	}
 
 	// Use the key from the second cluster's event rather than the first configured connection.
 	body, err := json.Marshal(webui.KluctlDeploymentParam{Cluster: sources[secondUID], Name: key.Name, Namespace: key.Namespace})
