@@ -803,7 +803,7 @@ func (g *gitopsCmdHelper) flushLogLines(ctx context.Context, needLock bool) {
 		for _, l := range lb.lines {
 			var s string
 			if g.logsArgs.LogTime {
-				s = fmt.Sprintf("%s: %s\n", l.Timestamp.Format(time.RFC3339), s)
+				s = fmt.Sprintf("%s: %s\n", l.Timestamp.Format(time.RFC3339), l.Msg)
 			} else {
 				s = l.Msg + "\n"
 			}
