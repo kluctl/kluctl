@@ -13,7 +13,8 @@ description: >
 
 Call a global function by name, for example `{{ get_var('app.name', 'demo') }}`. Kluctl provides the functions below
 in both Python Jinja2 and the [experimental MiniJinja engine](./README.md#experimental-minijinja-engine), except
-where noted. See also [built-in globals](#built-in-globals) and [string methods](#string-methods).
+where noted. See also [built-in globals](#built-in-globals), [string methods](#string-methods), and
+[dictionary methods](#dictionary-methods).
 
 ## Kluctl functions
 
@@ -223,3 +224,18 @@ MiniJinja supports the methods below. A method is called on a string, as in
 | `s.split(sep=none, maxsplit=-1)`, `s.rsplit(sep=none, maxsplit=-1)` | Splits from the left or right. Without a separator, splits on runs of whitespace. A negative `maxsplit` means no limit. |
 | `sep.join(iterable)` | Joins strings using `sep`, for example `'/'.join(['app', 'config'])`. |
 | `s.replace(old, new[, count])` | Replaces all occurrences of `old` with `new`, or at most `count` occurrences if `count` is nonnegative. |
+
+## Dictionary methods
+
+Python Jinja2 exposes Python's [`dict` methods](https://docs.python.org/3/library/stdtypes.html#mapping-types-dict).
+MiniJinja supports these read-only methods on dictionaries with string keys:
+
+| Method | Description |
+| --- | --- |
+| `d.get(key[, default])` | Returns the value for `key`, or `default` (or `none` if omitted) if the key is absent. A present value of `none` does not trigger the default. |
+| `d.keys()` | Returns the keys. |
+| `d.values()` | Returns the values. |
+| `d.items()` | Returns key-value pairs, for example `{% for key, value in d.items() %}...{% endfor %}`. |
+
+In MiniJinja, `keys()`, `values()`, and `items()` return lists in sorted key order, not live views in insertion order
+as in Python Jinja2. Use a list instead of a dictionary when the input order matters.
