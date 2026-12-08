@@ -11,18 +11,25 @@ description: >
 
 # Filters
 
-In addition to the [builtin Jinja2 filters](https://jinja.palletsprojects.com/en/3.1.x/templates/#list-of-builtin-filters),
-kluctl provides a few additional filters:
+Apply a filter with `|`, for example `{{ name | lower }}`. Filters can be chained and can take arguments:
+`{{ name | trim | lower | replace(' ', '-') }}`. For the method syntax (`name.lower()`), see
+[String methods](./functions.md#string-methods).
+
+Kluctl provides the filters below in both Python Jinja2 and the
+[experimental MiniJinja engine](./README.md#experimental-minijinja-engine). The
+[built-in filter list](#built-in-filters) shows which other filters each engine provides.
+
+## Kluctl filters
 
 ### b64encode
 Encodes the input value as base64. Example: `{{ "test" | b64encode }}` will result in `dGVzdA==`.
 
 ### b64decode
-Decodes an input base64 encoded string. Example `{{ my.source.var | b64decode }}`.
+Decodes Base64 into UTF-8 text. Example: `{{ 'dGVzdA==' | b64decode }}` returns `test`.
 
 ### from_yaml
-Parses a yaml string and returns an object. Please note that json is valid yaml, meaning that you can also use this
-filter to parse json.
+Parses a YAML document and returns its value (a mapping, list, scalar, or `none`). This also works for JSON:
+`{{ ('{"enabled": true}' | from_yaml).enabled }}`.
 
 ### to_yaml
 Converts a variable/object into its yaml representation. Please note that in most cases the resulting string will not
@@ -78,8 +85,8 @@ The required indention filter is the part that makes this error-prone and hard t
 whenever you can.
 
 ### render
-Same as the global [render function](./functions.md#rendertemplate), but deprecated now. `render` being a filter turned out to
-not work well with local variables, as these are not accessible in filters. Please only use the global function.
+Renders a string as a template. Prefer the global [render function](./functions.md#renderstring) instead of this
+filter, especially when using local variables in Python Jinja2.
 
 ### sha256(digest_len)
 Calculates the sha256 digest of the input string. Example:
@@ -93,4 +100,103 @@ Calculates the sha256 digest of the input string. Example:
 ```
 
 ### slugify
-Slugify a string based on [python-slugify](https://github.com/un33k/python-slugify).
+Converts text to a slug. For example, `{{ 'Schöne Äpfel' | slugify }}` returns `schone-apfel`.
+Pass options as keyword arguments, for example `{{ title | slugify(separator='_', max_length=32) }}`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `separator` | `'-'` | Separates words. |
+| `lowercase` | `true` | Lowercases the slug. |
+| `allow_unicode` | `false` | Keeps Unicode letters and numbers instead of transliterating to ASCII. |
+| `max_length` | `0` | Limits the slug length; `0` means no limit. |
+| `word_boundary` | `false` | Prefers whole words when truncating. |
+| `save_order` | `false` | Preserves word order when truncating at word boundaries. |
+| `stopwords` | `[]` | Removes the listed words. |
+| `regex_pattern` | `none` | Overrides the pattern matching characters to remove or replace with separators. |
+| `replacements` | `[]` | Applies literal replacements given as pairs of strings. |
+| `replacement_stage` | `'both'` | Runs replacements before cleanup (`'pre'`), after cleanup (`'post'`), or at both stages. |
+| `entities` | `true` | Decodes named HTML entities. |
+| `decimal` | `true` | Decodes decimal HTML character references. |
+| `hexadecimal` | `true` | Decodes hexadecimal HTML character references. |
+
+Python Jinja2 uses [python-slugify](https://github.com/un33k/python-slugify), which also accepts `backend` and
+`algorithm`. MiniJinja uses Go's transliteration and regular expression implementation, so output and accepted
+patterns can differ.
+
+## Built-in filters
+
+Filters with the same name can differ in their accepted arguments and output between engines. See the
+[Python Jinja2 filter reference](https://jinja.palletsprojects.com/en/3.1.x/templates/#list-of-builtin-filters)
+for Python Jinja2 signatures. The MiniJinja inventory below is based on the built-ins registered by the Go engine
+that Kluctl ships.
+
+### Available in both engines
+
+| Filter | Description |
+| --- | --- |
+| `abs` | Returns the absolute value of a number. |
+| `attr` | Looks up a named attribute. |
+| `batch` | Groups items into batches of a given size. |
+| `capitalize` | Capitalizes the first character and lowercases the rest. |
+| `default`, `d` | Supplies a fallback for an undefined value; optionally also for falsey values. |
+| `dictsort` | Sorts a mapping's key-value pairs by key or value. |
+| `escape`, `e` | Escapes text for HTML. |
+| `first` | Returns the first item. |
+| `float` | Converts a value to a floating-point number. |
+| `format` | Applies printf-style formatting. |
+| `groupby` | Groups items by the value of an attribute. |
+| `indent` | Indents lines of text. |
+| `int` | Converts a value to an integer. |
+| `items` | Iterates over a mapping's key-value pairs. |
+| `join` | Joins items into a string with a separator. |
+| `last` | Returns the last item. |
+| `length`, `count` | Returns the number of items or the length of a string. |
+| `list` | Converts an iterable to a list. |
+| `lower` | Converts text to lowercase. |
+| `map` | Looks up an attribute or applies a filter to each item. |
+| `max` | Returns the largest item. |
+| `min` | Returns the smallest item. |
+| `pprint` | Formats a value for debugging. |
+| `reject` | Excludes items that pass a test. |
+| `rejectattr` | Excludes items whose attribute passes a test. |
+| `replace` | Replaces occurrences of one substring with another. |
+| `reverse` | Reverses the order of items or characters. |
+| `round` | Rounds a number to a given precision. |
+| `safe` | Marks text as safe from automatic HTML escaping. |
+| `select` | Keeps items that pass a test. |
+| `selectattr` | Keeps items whose attribute passes a test. |
+| `slice` | Divides items into a given number of groups. |
+| `sort` | Sorts items. |
+| `string` | Converts a value to text. |
+| `sum` | Adds the items in an iterable. |
+| `title` | Converts text to title case. |
+| `tojson` | Serializes a value as JSON using the engine's built-in JSON filter. This is distinct from Kluctl's [`to_json`](#to_json). |
+| `trim` | Removes leading and trailing whitespace or specified characters. |
+| `unique` | Removes duplicate items. |
+| `upper` | Converts text to uppercase. |
+| `urlencode` | URL-encodes text or query parameters. |
+
+### Python Jinja2 only
+
+| Filter | Description |
+| --- | --- |
+| `center` | Centers text in a field of a given width. |
+| `filesizeformat` | Formats a byte count as a human-readable file size. |
+| `forceescape` | Escapes text for HTML even if it is marked safe. |
+| `random` | Picks a random item from a sequence. |
+| `striptags` | Removes HTML tags and normalizes whitespace. |
+| `truncate` | Shortens text and adds an ending such as `...`. |
+| `urlize` | Converts recognized URLs and email addresses to HTML links. |
+| `wordcount` | Counts words in text. |
+| `wordwrap` | Wraps text to a given line width. |
+| `xmlattr` | Formats mapping entries as escaped XML or HTML attributes. |
+
+### MiniJinja only
+
+| Filter | Description |
+| --- | --- |
+| `bool` | Converts a value to `true` or `false` using template truthiness rules. |
+| `chain` | Concatenates iterables. When all inputs are mappings, later values override earlier ones for duplicate keys. |
+| `lines` | Splits text on LF or CRLF line endings and removes those endings. |
+| `split` | Splits text on whitespace or on a supplied separator. For example, `{{ 'a:b:c' \| split(':', 1) }}` yields `['a', 'b:c']`. |
+| `zip` | Groups corresponding items from several iterables, stopping at the shortest input. |

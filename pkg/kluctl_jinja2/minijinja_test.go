@@ -84,6 +84,103 @@ func TestMiniJinjaStringReplace(t *testing.T) {
 	}
 }
 
+func TestMiniJinjaStringMethods(t *testing.T) {
+	r := miniRenderer(t, true)
+	for _, tc := range []struct{ template, want string }{
+		{`{{ ' ÄpFeL '.strip().lower() }}`, "äpfel"},
+		{`{{ 'Straße'.upper() }}`, "STRASSE"},
+		{`{{ 'ΟΣ İ'.lower() }}`, "ος i\u0307"},
+		{`{{ 'ßTRAẞE'.capitalize() }}|{{ 'ΟΣ'.capitalize() }}|{{ ''.capitalize() }}`, "Sstraße|Ος|"},
+		{`{{ ' ÄxÄ '.strip(' Ä') }}|{{ '--abc--'.lstrip('-') }}|{{ '--abc--'.rstrip('-') }}`, "x|abc--|--abc"},
+		{`{{ '\u001fhi\u00a0'.strip(none) }}`, "hi"},
+		{`{{ 'refs/heads/main'.removeprefix('refs/heads/').removesuffix('-dev') }}`, "main"},
+		{`{{ 'foo-dev-dev'.removesuffix('-dev') }}`, "foo-dev"},
+		{`{{ 'kluctl.yaml'.endswith(('.yml', '.yaml')) }} {{ 'kluctl.yaml'.startswith('yaml') }}`, "True False"},
+		{`{{ '🙂äbc'.startswith('ä', 1, -1) }} {{ '🙂äbc'.endswith('b', none, -1) }} {{ 'ä'.startswith('', 2) }}`, "True True False"},
+		{`{{ ' \t a\u00a0b\n c '.split() | to_json }}`, `["a", "b", "c"]`},
+		{`{{ ' \t '.split() | to_json }} {{ ''.split(':') | to_json }}`, `[] [""]`},
+		{`{{ ':a::b:'.split(sep=':', maxsplit=2) | to_json }}`, `["", "a", ":b:"]`},
+		{`{{ ' a   b  c  '.split(maxsplit=1) | to_json }}`, `["a", "b  c  "]`},
+		{`{{ ' a   b  c  '.rsplit(none, 1) | to_json }}`, `[" a   b", "c"]`},
+		{`{{ ' a  '.split(maxsplit=0) | to_json }} {{ ' a  '.rsplit(maxsplit=0) | to_json }}`, `["a  "] [" a"]`},
+		{`{{ 'a::b::c'.rsplit('::', 1) | to_json }}`, `["a::b", "c"]`},
+		{`{{ '/'.join(['a', 'b']) }} {{ '-'.join('äö') }} {{ '-'.join([]) }}`, "a/b ä-ö "},
+	} {
+		got, err := r.RenderString(tc.template)
+		require.NoError(t, err, tc.template)
+		require.Equal(t, tc.want, got, tc.template)
+	}
+	for _, tc := range []struct{ template, wantErr string }{
+		{`{{ 'abc'.lower(1) }}`, "expected at most 0 arguments"},
+		{`{{ 'abc'.strip(chars='a') }}`, "takes no keyword arguments"},
+		{`{{ 'abc'.strip(1) }}`, "chars must be a string"},
+		{`{{ 'abc'.startswith(('d', 1)) }}`, "affix must be a string"},
+		{`{{ 'abc'.endswith('c', 1.0) }}`, "string index must be an integer"},
+		{`{{ 'abc'.split('') }}`, "empty separator"},
+		{`{{ 'abc'.split(':', sep=':') }}`, "multiple values for argument"},
+		{`{{ 'abc'.rsplit(maxsplit=none) }}`, "maxsplit must be an integer"},
+		{`{{ '-'.join([1]) }}`, "join item must be a string"},
+		{`{{ '-'.join(1) }}`, "requires an iterable"},
+		{`{{ 42 .lower() }}`, "has no method named lower"},
+	} {
+		_, err := r.RenderString(tc.template)
+		require.ErrorContains(t, err, tc.wantErr, tc.template)
+	}
+}
+
+func TestDictMethodsAcrossRenderers(t *testing.T) {
+	for _, engine := range []struct {
+		name string
+		mini bool
+	}{
+		{"Python Jinja2", false},
+		{"MiniJinja", true},
+	} {
+		t.Run(engine.name, func(t *testing.T) {
+			r, err := NewRenderer(t.Context(), RendererOptions{Strict: true, ExperimentalMiniJinja: engine.mini})
+			require.NoError(t, err)
+			t.Cleanup(r.Close)
+
+			opts := jinja2.WithGlobal("d", map[string]any{"present": "value", "null": nil, "false": false})
+			for _, tc := range []struct{ name, template, want string }{
+				{"get", `{{ d.get('present', 'fallback') }}`, "value"},
+				{"missing", `{{ d.get('missing', 'fallback') }} {{ d.get('missing') is none }}`, "fallback True"},
+				{"null and false", `{{ d.get('null', 'fallback') is none }} {{ d.get('false', 'fallback') }}`, "True False"},
+				{"undefined value", `{% set m = {'key': missing} %}{{ m.get('key', 'fallback') is undefined }}`, "True"},
+				{"keys", `{{ {'a': 1, 'b': 2}.keys() | join(',') }}`, "a,b"},
+				{"values", `{{ {'a': 1, 'b': 2}.values() | join(',') }}`, "1,2"},
+				{"items", `{% for k, v in {'a': 1, 'b': 2}.items() %}{{ k }}={{ v }};{% endfor %}`, "a=1;b=2;"},
+				{"empty", `{{ {}.keys() | list | to_json }} {{ {}.values() | list | to_json }} {{ {}.items() | list | to_json }}`, "[] [] []"},
+				{"method name as key", `{% set m = {'get': 42, 'items': 7} %}{{ m.get('get') }} {{ m.get('items') }} {{ m.items() | list | length }}`, "42 7 2"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					got, err := r.RenderString(tc.template, opts)
+					require.NoError(t, err)
+					require.Equal(t, tc.want, got)
+				})
+			}
+
+			for _, template := range []string{
+				`{{ d.get() }}`,
+				`{{ d.get('present', none, none) }}`,
+				`{{ d.get(key='present') }}`,
+				`{{ d.items(1) }}`,
+				`{{ missing.keys() }}`,
+			} {
+				_, err := r.RenderString(template, opts)
+				require.Error(t, err, template)
+			}
+		})
+	}
+}
+
+func TestMiniJinjaDictMethodOrder(t *testing.T) {
+	r := miniRenderer(t, true)
+	got, err := r.RenderString(`{% set d = {'z': 1, 'a': 2} %}{{ d.keys() | to_json }} {{ d.values() | to_json }} {{ d.items() == (d | items) }}`)
+	require.NoError(t, err)
+	require.Equal(t, `["a", "z"] [2, 1] True`, got)
+}
+
 func TestMiniJinjaFiles(t *testing.T) {
 	r := miniRenderer(t, true)
 	dir := t.TempDir()

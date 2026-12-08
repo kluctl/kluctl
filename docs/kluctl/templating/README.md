@@ -40,11 +40,10 @@ The flag is also available on `kluctl controller run` for GitOps deployments. Yo
 `--use-system-python` has no effect when MiniJinja is enabled.
 
 [MiniJinja for Go](https://github.com/mitsuhiko/minijinja/tree/main/minijinja-go) implements the Jinja template language,
-but it is not an exact replacement for Python Jinja2. String replacement via `x.replace(old, new[, count])` is supported,
-but other Python-specific methods and extensions may not be available. JSON and YAML serialization can produce different
-text. The `slugify` filter uses Go's transliteration and regular expression support, without Python-specific backend or
-algorithm options. For time arithmetic, use `t.add(delta)` and `t.subtract(delta)` in MiniJinja instead of `t + delta`
-or `t - delta`.
+but it is not an exact replacement for Python Jinja2. See [Filters](./filters.md#built-in-filters) for filter availability
+and [Functions](./functions.md) for globals, [supported string methods](./functions.md#string-methods), and time
+arithmetic. JSON and YAML serialization can produce different text, and some Python-specific methods and extensions
+are not available.
 
 ## .templateignore
 In some cases it is required to exclude specific files from templating, for example when the contents conflict with

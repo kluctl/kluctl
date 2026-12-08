@@ -29,7 +29,7 @@ func newMiniJinjaRenderer(ctx context.Context, shadow bool) jinja2.RenderFunc {
 			env.SetUndefinedBehavior(mj.UndefinedChainable)
 		}
 		env.SetDebug(opts.DebugTrace)
-		env.SetUnknownMethodCallback(callPythonStringMethod)
+		env.SetUnknownMethodCallback(callPythonMethod)
 
 		loader := &miniJinjaLoader{debug: opts.DebugTrace}
 		for _, dir := range opts.SearchDirs {
@@ -83,6 +83,17 @@ func newMiniJinjaRenderer(ctx context.Context, shadow bool) jinja2.RenderFunc {
 			}
 		}
 		return nil
+	}
+}
+
+func callPythonMethod(state *mj.State, receiver value.Value, method string, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
+	switch receiver.Kind() {
+	case value.KindString:
+		return callPythonStringMethod(state, receiver, method, args, kwargs)
+	case value.KindMap:
+		return callPythonDictMethod(receiver, method, args, kwargs)
+	default:
+		return value.Undefined(), value.ErrUnknownMethod
 	}
 }
 

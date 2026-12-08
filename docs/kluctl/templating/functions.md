@@ -11,30 +11,30 @@ description: >
 
 # Functions
 
-In addition to the provided
-[builtin global functions](https://jinja.palletsprojects.com/en/3.1.x/templates/#list-of-global-functions),
-kluctl also provides a few global functions:
+Call a global function by name, for example `{{ get_var('app.name', 'demo') }}`. Kluctl provides the functions below
+in both Python Jinja2 and the [experimental MiniJinja engine](./README.md#experimental-minijinja-engine), except
+where noted. See also [built-in globals](#built-in-globals), [string methods](#string-methods), and
+[dictionary methods](#dictionary-methods).
 
-### load_template(file)
-Loads the given file into memory, renders it with the current Jinja2 context and then returns it as a string. Example:
+## Kluctl functions
+
+### load_template(path, **vars)
+Renders a template file with the current context and returns the result as a string. Additional keyword arguments
+supply or override variables for that render:
+
+```jinja2
+{{ load_template('file.yaml', app_name='demo') }}
 ```
-{% set a=load_template('file.yaml') %}
-{{ a }}
-```
 
-`load_template` uses the same path searching rules as described in [includes/imports](./README.md#includes-and-imports).
+`load_template` uses the same path searching rules as [includes/imports](./README.md#includes-and-imports).
+In Python Jinja2, pass loop variables explicitly if the loaded template needs them, or use the workaround under
+[`get_var`](#get_varpath-default).
 
-Please note that there is a limitation in this (and other) functions in regard to loop variables. You can currently not
-use loop variables directly as they are not accessible inside Jinja2 extensions/filters. There is an open issue in 
-that regard [here](https://github.com/pallets/jinja/issues/1478). For a workaround, perform the same as in
-[get_var](#getvarfieldpath-default).
-
-### load_sha256(file, digest_len)
+### load_sha256(path, digest_len)
 Loads the given file into memory, renders it and calculates the sha256 hash of the result.
 
-The filename given to `load_sha256` is treated the same as in `load_template`. Recursive loading/calculating of hashes
-is allowed and is solved by replacing `load_sha256` invocations with currently loaded templates with dummy strings.
-This also allows to calculate the hash of the currently rendered template, for example:
+The path is resolved as in `load_template`. During the render used to compute the digest, nested `load_sha256` calls
+return a placeholder to avoid recursion. This lets a template include its own digest, for example:
 
 ```
 apiVersion: v1
@@ -46,8 +46,8 @@ data:
 
 `digest_len` is an optional parameter that allows to limit the length of the returned hex digest.
 
-### load_latest_git_commit(file, sha_len)
-Loads the first parent git repository of the given file and returns the latest commit sha1 hash as a hex string.
+### load_latest_git_commit(path, sha_len)
+Finds the Git repository containing the file and returns the SHA-1 of the latest commit that touched that file as a hex string.
 
 The filename given to `load_latest_git_commit` is treated the same as in `load_template` and `load_sha256`.
 
@@ -61,7 +61,7 @@ data:
 
 `sha_len` is an optional parameter that allows to limit the length of the returned hex digest.
 
-### load_base64(file, width)
+### load_base64(path, width)
 Loads the given file into memory and returns the base64 representation of the binary data.
 The width parameter is optional and causes `load_base64` to wrap the base64 string into a multiline string.
 
@@ -87,11 +87,11 @@ metadata:
   name: my-secret
 data:
   binarySecret: |
-    "{{ load_base64("large-secret.bin") | indent(4) }}"
+    {{ load_base64("large-secret.bin", width=76) | indent(4) }}
 ```
 
-### get_var(field_path, default)
-Convenience method to navigate through the current context variables via a
+### get_var(path, default)
+Looks up a value in the current template context using a
 [JSON Path](https://goessner.net/articles/JsonPath/). Let's assume you currently have these variables defined
 (e.g. via [vars](../deployments/deployment-yml.md#vars-deployment-project)):
 ```yaml
@@ -102,13 +102,12 @@ my:
 Then `{{ get_var('my.deep.var', 'my-default') }}` would return `value`.
 When any of the elements inside the field path are non-existent, the given default value is returned instead.
 
-The `field_path` parameter can also be a list of paths, which are then tried one after the another, returning the first
-result that gives a value that is not None. For example, `{{ get_var(['non.existing.var', 'my.deep.var'], 'my-default') }}`
-would also return `value`.
+Pass a list of paths to return the first match. A path that resolves to `none` is still a match. If no path matches
+and no default is supplied, the result is `none`. A single path must not match multiple values. For example,
+`{{ get_var(['non.existing.var', 'my.deep.var'], 'my-default') }}` also returns `value`.
 
-Please note that there is a limitation in this (and other) functions in regard to loop variables. You can currently not
-use loop variables directly as they are not accessible inside Jinja2 global functions or filters. There is an open issue in
-that regard [here](https://github.com/pallets/jinja/issues/1478). For a workaround, assign the loop variable to a local variable:
+In Python Jinja2, loop variables are not always visible to context-aware helpers such as `get_var` (see
+[Jinja issue #1478](https://github.com/pallets/jinja/issues/1478)). As a workaround, assign the loop variable to a local variable:
 
 ```
 {% set list=[{x: "a"}, {x: "b"}, {x: "c"}] %}
@@ -118,32 +117,46 @@ that regard [here](https://github.com/pallets/jinja/issues/1478). For a workarou
 {% endfor %}
 ```
 
-### merge_dict(d1, d2)
-Clones d1 and then recursively merges d2 into it and returns the result. Values inside d2 will override values in d1.
+### merge_dict(a, b, clone=true)
+Recursively merges `b` into `a`, with values from `b` taking precedence, and returns the merged mapping. By default,
+`a` is copied first. Pass `clone=false` to update `a` in place.
 
-### update_dict(d1, d2)
-Same as `merge_dict`, but merging is performed in-place into d1.
+### update_dict(a, b)
+Recursively merges `b` into `a` in place and returns an empty string.
 
 ### raise(msg)
-Raises a python exception with the given message. This causes the current command to abort.
+Stops rendering with an error containing the given message.
 
-### render(template)
-Renders the input string with the current Jinja2 context. Example:
+### render(string)
+Renders the input string as a template with the current context. Example:
 ```
 {% set a="{{ my_var }}" %}
 {{ render(a) }}
 ```
 
-Please note that there is a limitation in this (and other) functions in regard to loop variables. You can currently not
-use loop variables directly as they are not accessible inside Jinja2 global functions or filters. There is an open issue in
-that regard [here](https://github.com/pallets/jinja/issues/1478). For a workaround, perform the same as in
-[get_var](#getvarfieldpath-default).
+For the Python Jinja2 loop variable limitation, see [`get_var`](#get_varpath-default).
 
 ### debug_print(msg)
-Prints a line to stderr.
+Prints a line prefixed with `debug_print:` to stderr without adding text to the rendered output.
+
+### images.get_image(image)
+Returns a placeholder for an image reference so Kluctl can apply image overrides during deployment rendering. See
+[Images](../deployments/images.md#imagesget_image) for usage.
+
+### Version helpers
+
+These functions return version selector expressions as strings. They do not look up or compare versions during
+rendering.
+
+| Function | Example result |
+| --- | --- |
+| `version.semver(allow_no_nums=false)` | `version.semver()` returns `semver(allow_no_nums=False)`. |
+| `version.prefix(s, suffix=none)` | `version.prefix('v', suffix='-rc')` returns `prefix("v", suffix="-rc")`. |
+| `version.number()` | Returns `number()`. |
+| `version.regex(r)` | `version.regex('.*')` returns `regex(".*")`. |
 
 ### time.now()
-Returns the current time. The returned object has the following members:
+Returns the current local time. The returned object has the following members:
 
 | member                        | description                                                                                                                                                                        |
 |-------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -153,8 +166,8 @@ Returns the current time. The returned object has the following members:
 | t.minute()                    | Returns the time's minute from 0-59.                                                                                                                                               |
 | t.second()                    | Returns the time's second from 0-59.                                                                                                                                               |
 | t.nanosecond()                | Returns the time's nanosecond from 0-999999999.                                                                                                                                    |
-| t + delta                     | Adds a delta to `t`. Example: `{{ time.now() + time.second * 10 }}`                                                                                                                |
-| t - delta                     | Subtracts a delta from `t`. Example: `{{ time.now() - time.second * 10 }}`                                                                                                         |
+| `t + delta` / `t.add(delta)` | Adds a duration in microseconds (Python Jinja2 / MiniJinja, respectively). |
+| `t - delta` / `t.subtract(delta)` | Subtracts a duration in microseconds (Python Jinja2 / MiniJinja, respectively). |
 | t1 < t2<br/>t1 >= t2<br/> ... | Time objects can be compared to other time objects. Example:<br/>`{% if time.now() < time.parse_iso("2022-10-01T10:00") %}...{% endif %}`<br/>All logical operators are supported. |
 
 ### time.utcnow()
@@ -162,7 +175,7 @@ Returns the current time in UTC.
 The object has the same members as described in [time.now()](#timenow).
 
 ### time.parse_iso(iso_time_str)
-Parse the given string and return a time object. The string must be in ISO time. 
+Parses an ISO 8601 date or date-time string, for example `time.parse_iso('2023-01-02T03:04:05Z')`.
 The object has the same members as described in [time.now()](#timenow).
 
 ### time.second, time.minute, time.hour
@@ -176,3 +189,53 @@ With the [experimental MiniJinja engine](./README.md#experimental-minijinja-engi
 ```
 {{ time.now().add(time.minute * 10) }}
 ```
+
+## Built-in globals
+
+Both engines provide these [Jinja globals](https://jinja.palletsprojects.com/en/3.1.x/templates/#list-of-global-functions):
+
+| Global | Description |
+| --- | --- |
+| `range` | Generates integers for iteration. The stop value is excluded. |
+| `dict` | Constructs a mapping, for example `dict(name='demo', enabled=true)`. |
+| `lipsum` | Generates placeholder text. |
+| `cycler` | Cycles through a fixed set of values on successive `next()` calls. |
+| `joiner` | Returns a callable that emits nothing on its first call and a separator on subsequent calls. |
+| `namespace` | Creates an object whose attributes can be assigned, for example to preserve state across loop iterations. |
+
+MiniJinja also provides `debug()`, which returns a string describing the current template context, and
+`debug(value, ...)`, which returns debug representations of the given values. Unlike `debug_print`, this function
+returns text instead of writing to stderr. Do not render the full context into manifests or logs that may expose secrets.
+
+## String methods
+
+Python Jinja2 exposes Python's [`str` methods](https://docs.python.org/3/library/stdtypes.html#string-methods).
+MiniJinja supports the methods below. A method is called on a string, as in
+`{{ name.strip().lower().replace(' ', '-') }}`. This is separate from the [filter syntax](./filters.md), such as
+`{{ name | lower }}`.
+
+| Method | Description |
+| --- | --- |
+| `s.lower()`, `s.upper()` | Converts the string to lowercase or uppercase. |
+| `s.capitalize()` | Title-cases the first character and lowercases the rest. |
+| `s.strip([chars])`, `s.lstrip([chars])`, `s.rstrip([chars])` | Removes characters from both ends, the start, or the end. With no `chars` (or `none`), removes whitespace; otherwise, treats `chars` as a set of characters, not a substring. |
+| `s.startswith(prefix[, start[, end]])`, `s.endswith(suffix[, start[, end]])` | Tests for a prefix or suffix, optionally within a range of character indices. Pass a tuple to test any of several alternatives. |
+| `s.removeprefix(prefix)`, `s.removesuffix(suffix)` | Removes one exact prefix or suffix if present. |
+| `s.split(sep=none, maxsplit=-1)`, `s.rsplit(sep=none, maxsplit=-1)` | Splits from the left or right. Without a separator, splits on runs of whitespace. A negative `maxsplit` means no limit. |
+| `sep.join(iterable)` | Joins strings using `sep`, for example `'/'.join(['app', 'config'])`. |
+| `s.replace(old, new[, count])` | Replaces all occurrences of `old` with `new`, or at most `count` occurrences if `count` is nonnegative. |
+
+## Dictionary methods
+
+Python Jinja2 exposes Python's [`dict` methods](https://docs.python.org/3/library/stdtypes.html#mapping-types-dict).
+MiniJinja supports these read-only methods on dictionaries with string keys:
+
+| Method | Description |
+| --- | --- |
+| `d.get(key[, default])` | Returns the value for `key`, or `default` (or `none` if omitted) if the key is absent. A present value of `none` does not trigger the default. |
+| `d.keys()` | Returns the keys. |
+| `d.values()` | Returns the values. |
+| `d.items()` | Returns key-value pairs, for example `{% for key, value in d.items() %}...{% endfor %}`. |
+
+In MiniJinja, `keys()`, `values()`, and `items()` return lists in sorted key order, not live views in insertion order
+as in Python Jinja2. Use a list instead of a dictionary when the input order matters.
