@@ -1,5 +1,5 @@
 {
-  "contentHash": "db539b2cc685ac637cb537205179121f076888b578df8648d6061107132b8858",
+  "contentHash": "c7130174b4072ad8ca608e001cb044b468ae079c865deb4e453d20a9f55f8af0",
   "files": [
     {
       "name": ".gitattributes",
@@ -18,7 +18,7 @@
     },
     {
       "name": "controller/crd.yaml",
-      "size": 40189,
+      "size": 40650,
       "perm": 420
     },
     {

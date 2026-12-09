@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/jinzhu/copier"
 	"io"
 	"os"
 	"os/exec"
@@ -15,8 +14,6 @@ import (
 )
 
 type pythonJinja2Renderer struct {
-	j2 *Jinja2
-
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
@@ -26,9 +23,7 @@ type pythonJinja2Renderer struct {
 
 func newPythonJinja2Renderer(j2 *Jinja2) (*pythonJinja2Renderer, error) {
 	isOk := false
-	j2r := &pythonJinja2Renderer{
-		j2: j2,
-	}
+	j2r := &pythonJinja2Renderer{}
 	defer func() {
 		if !isOk {
 			j2r.Close()
@@ -99,7 +94,7 @@ func (j *pythonJinja2Renderer) Close() {
 	}
 }
 
-func (j *pythonJinja2Renderer) resolveAbsolutePath(template string, searchDirs []string) (string, bool) {
+func resolveAbsolutePath(template string, searchDirs []string) (string, bool) {
 	if filepath.IsAbs(template) {
 		return template, true
 	}
@@ -149,7 +144,7 @@ type jinja2Cmd struct {
 	Cmd       string   `json:"cmd"`
 	Templates []string `json:"templates"`
 
-	Opts *jinja2Options `json:"opts"`
+	Opts *RenderOptions `json:"opts"`
 }
 
 type jinja2TemplateResult struct {
@@ -161,65 +156,76 @@ type jinja2CmdResult struct {
 	TemplateResults []jinja2TemplateResult `json:"templateResults,omitempty"`
 }
 
-func (j *pythonJinja2Renderer) renderHelper(jobs []*RenderJob, isString bool, opts []Jinja2Opt) error {
-	var jargs jinja2Cmd
-	if isString {
-		jargs.Cmd = "render-strings"
-	} else {
-		jargs.Cmd = "render-files"
-	}
-
-	jargs.Opts = &jinja2Options{}
-	err := copier.CopyWithOption(jargs.Opts, &j.j2.defaultOptions, copier.Option{
-		DeepCopy: true,
-	})
-	if err != nil {
-		return err
-	}
-
-	for _, o := range opts {
-		o(jargs.Opts)
-	}
-
-	var processedJobs []*RenderJob
-
+func (j *Jinja2) renderJobs(jobs []*RenderJob, isString bool, opts []Jinja2Opt) error {
+	options := j.resolveOptions(opts)
+	var originals, pending []*RenderJob
 	for _, job := range jobs {
+		job.Result, job.Error = nil, nil
 		t := job.Template
 		if !isString {
-			p, ok := j.resolveAbsolutePath(t, jargs.Opts.SearchDirs)
+			p, ok := resolveAbsolutePath(t, options.SearchDirs)
 			if !ok {
 				job.Error = fmt.Errorf("absolute path of %s could not be resolved", t)
 				continue
 			}
 			t = p
 		}
-
-		ist, r, err := isMaybeTemplate(t, isString)
-		if err == nil && !ist {
-			job.Result = r
+		if maybe, literal, err := isMaybeTemplate(t, isString); err == nil && !maybe {
+			job.Result = literal
 			continue
 		}
-
-		processedJobs = append(processedJobs, job)
-		jargs.Templates = append(jargs.Templates, t)
+		originals = append(originals, job)
+		pending = append(pending, &RenderJob{Template: t})
 	}
-	if len(processedJobs) == 0 {
+	if len(pending) == 0 {
 		return nil
 	}
 
+	render := j.render
+	if render == nil {
+		render = j.renderPython
+	}
+	if options.wrapRenderer != nil {
+		render = options.wrapRenderer(render)
+	}
+	if err := render(pending, isString, options); err != nil {
+		return err
+	}
+	for i, p := range pending {
+		if p.Result == nil && p.Error == nil {
+			return fmt.Errorf("missing result and error from template %q", p.Template)
+		}
+		originals[i].Result, originals[i].Error = p.Result, p.Error
+	}
+	return nil
+}
+
+func (j *Jinja2) renderPython(jobs []*RenderJob, isString bool, opts RenderOptions) error {
+	pj := <-j.pj
+	defer func() { j.pj <- pj }()
+	return pj.render(jobs, isString, opts)
+}
+
+func (j *pythonJinja2Renderer) render(jobs []*RenderJob, isString bool, opts RenderOptions) error {
+	jargs := jinja2Cmd{Cmd: "render-files", Opts: &opts}
+	if isString {
+		jargs.Cmd = "render-strings"
+	}
+	for _, job := range jobs {
+		jargs.Templates = append(jargs.Templates, job.Template)
+	}
 	cmdResult, err := j.runCmd(&jargs)
 	if err != nil {
 		return fmt.Errorf("failed to run jinja2 cmd: %w", err)
 	}
 
+	if len(cmdResult.TemplateResults) != len(jobs) {
+		return fmt.Errorf("unexpected number of Jinja2 results: got %d, want %d", len(cmdResult.TemplateResults), len(jobs))
+	}
 	for i, item := range cmdResult.TemplateResults {
-		if item.Result != nil {
-			processedJobs[i].Result = item.Result
-		} else {
-			if item.Error == nil {
-				return fmt.Errorf("missing result and error from item at index %d", i)
-			}
-			processedJobs[i].Error = &Jinja2Error{*item.Error}
+		jobs[i].Result = item.Result
+		if item.Error != nil {
+			jobs[i].Error = &Jinja2Error{*item.Error}
 		}
 	}
 

@@ -14,6 +14,7 @@ import (
 	"github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing"
+	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	auth2 "github.com/kluctl/kluctl/lib/git/auth"
 	_ "github.com/kluctl/kluctl/lib/git/ssh-pool"
@@ -217,25 +218,12 @@ func (g *MirroredGitRepo) cleanupMirrorDir() error {
 	return nil
 }
 
-func (g *MirroredGitRepo) update(repoDir string) error {
+func (g *MirroredGitRepo) update(repoDir string, auth *auth2.AuthMethodAndCA, remoteRefs []*plumbing.Reference) error {
 	r, err := git.PlainOpen(repoDir)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-
-	auth, err := g.authProviders.BuildAuth(g.ctx, g.url)
-	if err != nil {
-		return err
-	}
-	if auth == nil {
-		auth = &auth2.AuthMethodAndCA{}
-	}
-
-	remoteRefs, err := ListRemoteRefs(g.ctx, g.url, g.sshPool, *auth)
-	if err != nil {
-		return err
-	}
 
 	remoteRefsMap := make(map[plumbing.ReferenceName]*plumbing.Reference)
 	for _, reference := range remoteRefs {
@@ -325,10 +313,23 @@ func (g *MirroredGitRepo) update(repoDir string) error {
 }
 
 func (g *MirroredGitRepo) cloneOrUpdate() error {
+	auth, err := g.authProviders.BuildAuth(g.ctx, g.url)
+	if err != nil {
+		return err
+	}
+	if auth == nil {
+		auth = &auth2.AuthMethodAndCA{}
+	}
+
+	remoteRefs, err := ListRemoteRefs(g.ctx, g.url, g.sshPool, *auth)
+	if err != nil {
+		return err
+	}
+
 	initMarker := filepath.Join(g.mirrorDir, ".cache2.init")
 	st, err := os.Stat(initMarker)
 	if err == nil && st.Mode().IsRegular() {
-		err = g.update(g.mirrorDir)
+		err = g.update(g.mirrorDir, auth, remoteRefs)
 		if err == nil {
 			return nil
 		} else if strings.Contains(err.Error(), "multi_ack") {
@@ -352,7 +353,15 @@ func (g *MirroredGitRepo) cloneOrUpdate() error {
 	}
 	defer os.RemoveAll(tmpMirrorDir)
 
-	repo, err := git.PlainInit(tmpMirrorDir, true)
+	// Fetch requires the mirror and the remote to use the same object format.
+	objectFormat := formatcfg.DefaultObjectFormat
+	for _, ref := range remoteRefs {
+		if ref.Type() == plumbing.HashReference {
+			objectFormat = ref.Hash().Format()
+			break
+		}
+	}
+	repo, err := git.PlainInit(tmpMirrorDir, true, git.WithObjectFormat(objectFormat))
 	if err != nil {
 		return err
 	}
@@ -367,7 +376,7 @@ func (g *MirroredGitRepo) cloneOrUpdate() error {
 		return err
 	}
 
-	err = g.update(tmpMirrorDir)
+	err = g.update(tmpMirrorDir, auth, remoteRefs)
 	if err != nil {
 		return err
 	}

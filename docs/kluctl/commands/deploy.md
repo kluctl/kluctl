@@ -76,6 +76,17 @@ Please note that this is a risky operation which might overwrite fields which we
 then overtaken by other managers (e.g. by operators). Always use this option with caution and perform a dry-run
 before to ensure nothing unexpected gets overwritten.
 
+#### Removing keys from ConfigMaps and Secrets
+
+When Kluctl applies a key with the same value as a field managed by another tool (for example, `kubectl edit`),
+Kubernetes lets both managers own the key. `--force-apply` does not take exclusive ownership of an unchanged field,
+because there is no conflict to resolve.
+
+If you later omit a previously Kluctl-managed key from a ConfigMap's `data` or `binaryData`, or a Secret's `data`,
+Kluctl warns if the key remains under another field manager. Keys that Kluctl never owned do not trigger this warning.
+To remove a retained key, coordinate with the other manager or explicitly remove that key from the live object
+if no other controller needs it. `kluctl prune` deletes orphaned resources, not individual keys.
+
 ### --replace-on-error
 In some situations, patching Kubernetes objects might fail for different reasons. In such cases, you can try
 `--replace-on-error` to instruct kluctl to retry with an update operation.

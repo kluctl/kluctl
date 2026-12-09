@@ -102,6 +102,10 @@ test-lib: ## Run lib tests.
 test-e2e: envtest ## Run all e2e tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir=$(LOCALBIN) -p path | $(PATHCONF))" go test $(RACE) ./e2e -timeout 15m -coverprofile cover.out -test.v
 
+.PHONY: test-e2e-minijinja
+test-e2e-minijinja: export KLUCTL_EXPERIMENTAL_MINIJINJA = true
+test-e2e-minijinja: test-e2e ## Run all e2e tests with MiniJinja instead of Python Jinja2.
+
 .PHONY: test-e2e-non-gitops
 test-e2e-non-gitops: envtest ## Run non-gitops e2e tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir=$(LOCALBIN) -p path | $(PATHCONF))" go test $(RACE) ./e2e -timeout 15m -coverprofile cover.out -test.v -skip 'TestGitOps.*'
@@ -114,8 +118,12 @@ replace-commands-help: ## Replace commands help in docs
 	go run ./internal/replace-commands-help --docs-dir ./docs/kluctl/commands
 
 LYCHEE_VERSION=0.24.2
-markdown-link-check: ## Check markdown files for dead links
-	docker run --init -i --rm -w /input -v ${PWD}:/input:ro lycheeverse/lychee:$(LYCHEE_VERSION) -- README.md docs install
+.PHONY: markdown-link-check markdown-link-check-offline
+markdown-link-check: ## Check local and external links in Markdown files
+markdown-link-check-offline: ## Check local links and anchors in Markdown files without network requests
+markdown-link-check-offline: LYCHEE_FLAGS = --offline
+markdown-link-check markdown-link-check-offline:
+	docker run --init -i --rm -w /input -v "$(CURDIR):/input:ro" lycheeverse/lychee:$(LYCHEE_VERSION) $(LYCHEE_FLAGS) -- README.md docs install
 
 ##@ Build
 
@@ -178,7 +186,7 @@ CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 
 ## Tool Versions
-KUSTOMIZE_VERSION ?= v5.8.1
+KUSTOMIZE_VERSION ?= v5.8.3
 CONTROLLER_TOOLS_VERSION ?= v0.23.0
 
 KUSTOMIZE_INSTALL_SCRIPT ?= "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh"

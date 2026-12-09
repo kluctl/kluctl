@@ -4,7 +4,7 @@ React, TypeScript, Vite and shadcn (Radix). The home view groups deployments by 
 
 ## Development
 
-Use Node.js 24 or later and the pnpm version pinned in `package.json`.
+Use Node.js 26 or later and the pnpm version pinned in `package.json`.
 
 ```sh
 pnpm install --frozen-lockfile

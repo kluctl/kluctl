@@ -1,8 +1,6 @@
 package e2e
 
 import (
-	"fmt"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,7 +8,8 @@ import (
 
 	"github.com/go-git/go-git/v6"
 	"github.com/kluctl/kluctl/lib/go-jinja2"
-	"github.com/stretchr/testify/assert"
+	"github.com/kluctl/kluctl/v2/pkg/kluctl_jinja2"
+	"github.com/stretchr/testify/require"
 )
 
 func TestJinjaLoadLatestGitSha(t *testing.T) {
@@ -19,10 +18,11 @@ func TestJinjaLoadLatestGitSha(t *testing.T) {
 	// empty repo (no commit)
 	tmp := t.TempDir()
 	gr, err := git.PlainInit(tmp, false)
-	assert.NoError(t, err)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = gr.Close() })
 
 	cfg, err := gr.Config()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	cfg.User.Name = "Test User"
 	cfg.User.Email = "no@mail.com"
 	cfg.Author.Email = cfg.User.Email
@@ -30,18 +30,19 @@ func TestJinjaLoadLatestGitSha(t *testing.T) {
 	cfg.Committer.Name = cfg.User.Name
 	cfg.Committer.Email = cfg.User.Email
 	err = gr.SetConfig(cfg)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	w, err := gr.Worktree()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	// create file and commit
 	filename := "README.md"
-	err = os.WriteFile(fmt.Sprintf("%s/%s", tmp, filename), []byte("Hello World!"), 0644)
+	err = os.WriteFile(filepath.Join(tmp, filename), []byte("Hello World!"), 0644)
+	require.NoError(t, err)
 	_, err = w.Add(filename)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	c, err := w.Commit("initial", &git.CommitOptions{})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	searchDir := tmp
 	if runtime.GOOS != "windows" {
@@ -52,17 +53,22 @@ func TestJinjaLoadLatestGitSha(t *testing.T) {
 		}
 	}
 
-	// create jinja2 instance
-	name := fmt.Sprintf("jinja2-%d", rand.Uint32())
-	j2, err := jinja2.NewJinja2(name, 1, jinja2.WithSearchDir(searchDir), jinja2.WithExtension("go_jinja2.ext.kluctl"))
-	if err != nil {
-		t.Fatalf("failed to create jinja2: %v", err)
-	}
-	t.Cleanup(j2.Close)
-	t.Cleanup(j2.Cleanup)
+	// A newer commit to another file must not affect the result.
+	err = os.WriteFile(filepath.Join(tmp, "other.md"), []byte("Other file"), 0644)
+	require.NoError(t, err)
+	_, err = w.Add("other.md")
+	require.NoError(t, err)
+	_, err = w.Commit("unrelated", &git.CommitOptions{})
+	require.NoError(t, err)
 
-	s, err := j2.RenderString("{{ load_latest_git_commit('./README.md') }}")
-	assert.NoError(t, err)
-	assert.Equal(t, 40, len(s)) // 40 is sha length (from `man git-rev-parse`: "The full SHA-1 object name (40-byte hexadecimal string)").
-	assert.Equal(t, c.String(), s)
+	renderer, err := kluctl_jinja2.NewRenderer(t.Context(), kluctl_jinja2.RendererOptions{
+		Strict:                true,
+		ExperimentalMiniJinja: useMiniJinja(),
+	})
+	require.NoError(t, err)
+	t.Cleanup(renderer.Close)
+
+	s, err := renderer.RenderString("{{ load_latest_git_commit('./README.md') }} {{ load_latest_git_commit('./README.md', sha_len=8) }}", jinja2.WithSearchDir(searchDir))
+	require.NoError(t, err)
+	require.Equal(t, c.String()+" "+c.String()[:8], s)
 }

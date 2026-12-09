@@ -5,12 +5,14 @@ import remarkGfm from "remark-gfm"
 import { socketUrl } from "@/api"
 import { refKey, refLabel } from "@/domain"
 import type {
+  Change,
   DeploymentError,
   DriftedObject,
   ObjectRef,
   ResultObject,
   ValidateResult,
 } from "@/models"
+import { resourceChangeView } from "@/resource-change-view"
 import { Code, Empty, Heading, Status, Time, Yaml } from "./detail-primitives"
 import { Input } from "./ui/input"
 import {
@@ -71,6 +73,21 @@ export function categoriesOf(object: Changed) {
           : object.orphan
   )
 }
+function FieldDiffs({ changes }: { changes: Change[] }) {
+  return changes.map((change, index) => (
+    <div key={index} className="space-y-1.5">
+      <h4 className="font-mono text-xs font-semibold break-all">
+        {change.jsonPath || "Whole object"}
+      </h4>
+      {change.unifiedDiff ? (
+        <Code text={change.unifiedDiff} diff />
+      ) : (
+        <Yaml value={{ before: change.oldValue, after: change.newValue }} />
+      )}
+    </div>
+  ))
+}
+
 export function DiffView({
   object,
   showCategories = true,
@@ -78,6 +95,14 @@ export function DiffView({
   object: Changed
   showCategories?: boolean
 }) {
+  const {
+    regular,
+    metadata,
+    removedTags,
+    addedTags,
+    hasMetadataChanges,
+    tagOrderChanges,
+  } = resourceChangeView(object.changes)
   return (
     <div className="space-y-3">
       {showCategories && (
@@ -87,22 +112,56 @@ export function DiffView({
           ))}
         </div>
       )}
-      {object.changes?.length ? (
-        object.changes.map((change, index) => (
-          <div key={index} className="space-y-1.5">
-            <h4 className="font-mono text-xs font-semibold break-all">
-              {change.jsonPath || "Whole object"}
-            </h4>
-            {change.unifiedDiff ? (
-              <Code text={change.unifiedDiff} diff />
-            ) : (
-              <Yaml
-                value={{ before: change.oldValue, after: change.newValue }}
-              />
+      {hasMetadataChanges && (
+        <section className="space-y-1.5">
+          <h4 className="text-sm font-semibold text-cyan-800 dark:text-cyan-300">
+            Moved/adopted resources
+          </h4>
+          <dl className="space-y-1 text-sm">
+            {(removedTags.length > 0 || addedTags.length > 0) && (
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <dt className="text-muted-foreground">Tags:</dt>
+                <dd className="flex flex-wrap gap-1 font-mono">
+                  {removedTags.map((tag) => (
+                    <Status key={`-${tag}`} tone="bad">{`-${tag}`}</Status>
+                  ))}
+                  {addedTags.map((tag) => (
+                    <Status key={`+${tag}`} tone="good">{`+${tag}`}</Status>
+                  ))}
+                </dd>
+              </div>
             )}
+            {metadata.map(({ label, before, after }) => (
+              <div key={label} className="flex flex-wrap gap-x-2">
+                <dt className="text-muted-foreground">{label}:</dt>
+                <dd className="font-mono wrap-anywhere">
+                  {label === "Deployment item dir" ? (
+                    <>
+                      <span className="text-muted-foreground">{before}</span>
+                      {" → "}
+                      <strong className="font-semibold">{after}</strong>
+                    </>
+                  ) : (
+                    `${before} → ${after}`
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+      <FieldDiffs changes={regular} />
+      {tagOrderChanges.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-sm">
+            Only tag order changed
+          </summary>
+          <div className="mt-2 space-y-3">
+            <FieldDiffs changes={tagOrderChanges} />
           </div>
-        ))
-      ) : (
+        </details>
+      )}
+      {!object.changes?.length && (
         <p className="text-sm text-muted-foreground">
           No field diff was recorded.
         </p>

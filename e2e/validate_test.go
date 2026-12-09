@@ -3,6 +3,9 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"testing"
+	"time"
+
 	"github.com/kluctl/kluctl/lib/yaml"
 	test_utils "github.com/kluctl/kluctl/v2/e2e/test-utils"
 	"github.com/kluctl/kluctl/v2/e2e/test_project"
@@ -10,12 +13,12 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
-	"testing"
-	"time"
 )
 
 func buildDeployment(name string, namespace string, ready bool, annotations map[string]string) *uo.UnstructuredObject {
@@ -250,22 +253,33 @@ func TestValidateWithoutPermissions(t *testing.T) {
 		err = k.Client.Delete(context.TODO(), cronTab2.ToUnstructured())
 		assert.NoError(t, err)
 
-		startTime := time.Now()
-
-		t.Logf("testSucces: startTime=%s", startTime.String())
-
-		// this should succeed without any warning
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		statusDone := make(chan error, 1)
 		go func() {
-			t.Logf("testSuccess: in goroutine start d=%s", time.Now().Sub(startTime).String())
-			// set the status sub-resource after a few seconds so that the wait finishes
-			time.Sleep(3 * time.Second)
+			// Give deploy a chance to check readiness before setting status.
+			select {
+			case <-time.After(3 * time.Second):
+			case <-ctx.Done():
+				statusDone <- ctx.Err()
+				return
+			}
+
 			x := cronTab2.Clone()
 			_ = x.SetNestedField("test", "status", "x")
-			t.Logf("testSuccess: in goroutine applying status d=%s", time.Now().Sub(startTime).String())
-			k.MustApplyStatus(t, x)
+			// On a slow runner, deploy may not have recreated the object yet.
+			statusDone <- wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(context.Context) (bool, error) {
+				err := k.ApplyStatus(x)
+				if apierrors.IsNotFound(err) {
+					return false, nil
+				}
+				return err == nil, err
+			})
 		}()
 
 		stdout, _, err = p.Kluctl(t, "deploy", "--yes", "--timeout=10s")
+		cancel()
+		assert.NoError(t, <-statusDone, "setting CronTabStatus readiness")
 		assert.NoError(t, err)
 		assert.NotContains(t, stdout, "CronTab/crontab: unable to determine if a status is expected")
 		assert.NotContains(t, stdout, "CronTabStatus/crontab: unable to determine if a status is expected")

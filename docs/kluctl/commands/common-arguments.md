@@ -21,13 +21,15 @@ These arguments are available for all commands.
 <!-- BEGIN SECTION "deploy" "Global arguments" true -->
 ```
 Global arguments:
-      --cpu-profile string               Enable CPU profiling and write the result to the given path
-      --debug[=true|false]               Enable debug logging
-      --gops-agent[=true|false]          Start gops agent in the background
-      --gops-agent-addr string           Specify the address:port to use for the gops agent (default "127.0.0.1:0")
-      --no-color[=true|false]            Disable colored output
-      --no-update-check[=true|false]     Disable update check on startup
-      --use-system-python[=true|false]   Use the system Python instead of the embedded Python.
+      --cpu-profile string                    Enable CPU profiling and write the result to the given path
+      --debug[=true|false]                    Enable debug logging
+      --experimental-minijinja[=true|false]   Use the experimental MiniJinja engine instead of Python Jinja2.
+      --gops-agent[=true|false]               Start gops agent in the background
+      --gops-agent-addr string                Specify the address:port to use for the gops agent (default
+                                              "127.0.0.1:0")
+      --no-color[=true|false]                 Disable colored output
+      --no-update-check[=true|false]          Disable update check on startup
+      --use-system-python[=true|false]        Use the system Python instead of the embedded Python.
 
 ```
 <!-- END SECTION -->
@@ -97,6 +99,7 @@ Project arguments:
                                                git://) must be specified.
       --local-oci-group-override stringArray   Same as --local-git-group-override, but for OCI repositories.
       --local-oci-override stringArray         Same as --local-git-override, but for OCI repositories.
+  -n, --namespace string                       Restrict namespaced Kubernetes resources to this namespace.
   -c, --project-config existingfile            Location of the .kluctl.yaml config file. Defaults to
                                                $PROJECT/.kluctl.yaml
       --project-dir existingdir                Specify the project directory. Defaults to the current working
@@ -159,13 +162,48 @@ Inclusion/Exclusion arguments:
 
 These arguments control how command results are stored.
 
+### Deploying with namespace-only permissions
+
+Use `--namespace` (or `-n`) on commands such as `deploy`, `diff`, `prune`, and `delete`
+when your Kubernetes credentials are restricted to one namespace:
+
+```shell
+kluctl deploy --namespace team-a --target production
+kluctl webui run --namespace team-a
+```
+
+You can also configure [`namespace` on the target](../kluctl-project/targets/README.md#namespace).
+A non-empty `--namespace` value overrides the target setting.
+
+The namespace must exist before Kluctl applies namespaced resources or saves results.
+Kluctl defaults namespaced manifests to `team-a` and rejects those that specify a
+different namespace. Cluster-scoped resources can still be deployed, listed, and
+removed if your credentials permit it. During discovery, Kluctl skips permission
+denials for resource kinds not in the rendered manifests and reports denials for
+rendered kinds. Use a discriminator unique to the deployment: cluster-scoped
+objects with that discriminator are also candidates for `prune` and `delete`.
+
+Keep `list` and `delete` permissions on types you want Kluctl to find and remove even
+after they have been removed from the project. Kubernetes API discovery must still
+be available.
+
+Command results are stored as Secrets in the same namespace. The writer needs
+`create`, `patch`, `list`, and `delete` on Secrets; the local WebUI needs `list` and
+`watch` on Secrets. Kubernetes RBAC does not restrict those permissions by label:
+they apply to Secrets throughout the namespace. `--command-result-namespace`, if supplied, must match
+the effective deployment namespace. To omit result writes, pass `--write-command-result=false`.
+No permissions on `Namespace` objects are required for projects that only manage
+namespaced resources. Kluctl still tries to read the UID of `kube-system` as the
+cluster ID. If the read is forbidden or the namespace does not exist, the ID stays empty.
+
 <!-- BEGIN SECTION "deploy" "Command Results" true -->
 ```
 Command Results:
   Configure how command results are stored.
 
-      --command-result-namespace string           Override the namespace to be used when writing command results.
-                                                  (default "kluctl-results")
+      --command-result-namespace string           Namespace for command results. The default for writes is
+                                                  kluctl-results, or the namespace set by --namespace in
+                                                  deployment commands.
       --force-write-command-result[=true|false]   Force writing of command results, even if the command is run in
                                                   dry-run mode.
       --keep-command-results-count int            Configure how many old command results to keep. (default 5)

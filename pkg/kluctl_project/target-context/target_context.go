@@ -80,6 +80,9 @@ func NewTargetContext(ctx context.Context, p *kluctl_project.LoadedKluctlProject
 	params.Images.PrependFixedImages(target.Images)
 
 	target.Context = &contextName
+	if k != nil {
+		target.Namespace = k.Namespace
+	}
 
 	varsCtx, err := p.BuildVars(target)
 	if err != nil {

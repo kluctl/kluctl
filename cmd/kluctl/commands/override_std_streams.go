@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"os"
+
+	"github.com/kluctl/kluctl/lib/status"
 )
 
 type overrideStdStreamsKey int
@@ -31,23 +33,35 @@ func getStdStreams(ctx context.Context) (io.Writer, io.Writer) {
 }
 
 type stringWriter struct {
-	w io.Writer
+	w    io.Writer
+	live *status.MultiLineStatusHandler
 }
 
 func (w *stringWriter) WriteString(s string) (n int, err error) {
-	return w.w.Write([]byte(s))
+	return w.Write([]byte(s))
 }
 
 func (w *stringWriter) Write(b []byte) (n int, err error) {
+	if w.live != nil {
+		return w.live.WriteTerminal(w.w, b)
+	}
 	return w.w.Write(b)
+}
+
+func newStreamWriter(ctx context.Context, w io.Writer) *stringWriter {
+	sw := &stringWriter{w: w}
+	if live, ok := status.FromContext(ctx).(*status.MultiLineStatusHandler); ok && isTerminalOutput(w) {
+		sw.live = live
+	}
+	return sw
 }
 
 func getStdout(ctx context.Context) *stringWriter {
 	stdout, _ := getStdStreams(ctx)
-	return &stringWriter{stdout}
+	return newStreamWriter(ctx, stdout)
 }
 
 func getStderr(ctx context.Context) *stringWriter {
 	_, stderr := getStdStreams(ctx)
-	return &stringWriter{stderr}
+	return newStreamWriter(ctx, stderr)
 }

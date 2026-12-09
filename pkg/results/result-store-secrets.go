@@ -4,6 +4,12 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
 	gittypes "github.com/kluctl/kluctl/lib/git/types"
 	"github.com/kluctl/kluctl/lib/status"
 	"github.com/kluctl/kluctl/lib/yaml"
@@ -14,76 +20,135 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/client-go/rest"
 	toolscache "k8s.io/client-go/tools/cache"
-	"path"
-	"regexp"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sort"
-	"strings"
-	"sync"
 )
 
 type ResultStoreSecrets struct {
 	ctx context.Context
 
-	client               client.Client
-	cache                cache.Cache
-	validateResultsCache cache.Cache
-	clusterId            string
+	client              client.Client
+	cache               cache.Cache
+	clusterKey          string
+	clusterIdKnown      bool
+	deploymentNamespace string
+	skipDeployments     bool
+	webUI               bool
 
 	allowWrite               bool
 	writeNamespace           string
 	keepCommandResultsCount  int
 	keepValidateResultsCount int
-
-	mutex sync.Mutex
 }
 
 func NewResultStoreSecrets(ctx context.Context, config *rest.Config, client_ client.Client, allowWrite bool, writeNamespace string, keepCommandResultsCount int, keepValidateResultsCount int) (*ResultStoreSecrets, error) {
-	clusterId, err := k8s.GetClusterId(ctx, client_)
+	return NewResultStoreSecretsWithOptions(ctx, config, client_, ResultStoreSecretsOptions{
+		Namespace: writeNamespace, AllowWrite: allowWrite,
+		KeepCommandResultsCount: keepCommandResultsCount, KeepValidateResultsCount: keepValidateResultsCount,
+	})
+}
+
+type ResultStoreSecretsOptions struct {
+	Namespace                string // Secret namespace; empty is allowed only for read-only access.
+	AllowWrite               bool
+	KeepCommandResultsCount  int
+	KeepValidateResultsCount int
+	DeploymentNamespace      string // Limits queries for KluctlDeployments to this namespace.
+	ConnectionKey            string // WebUI-only fallback for routing and grouping; never persisted.
+}
+
+func NewResultStoreSecretsWithOptions(ctx context.Context, config *rest.Config, client_ client.Client, opts ResultStoreSecretsOptions) (*ResultStoreSecrets, error) {
+	if opts.AllowWrite && opts.Namespace == "" {
+		return nil, fmt.Errorf("a result namespace is required when writing results")
+	}
+	clusterKey, err := k8s.GetClusterId(ctx, client_)
 	if err != nil {
 		return nil, err
+	}
+	clusterIdKnown := clusterKey != ""
+	if !clusterIdKnown {
+		clusterKey = opts.ConnectionKey
 	}
 
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = kluctlv1.AddToScheme(scheme)
 
-	req1, _ := labels.NewRequirement("kluctl.io/result", selection.Exists, nil)
-	c1, err := cache.New(config, cache.Options{
-		Mapper: client_.RESTMapper(),
-		Scheme: scheme,
-		ByObject: map[client.Object]cache.ByObject{
-			&corev1.Secret{}: {
-				Label: labels.NewSelector().Add(*req1),
-			},
-		},
-	})
+	req, _ := labels.NewRequirement("kluctl.io/result", selection.Exists, nil)
+	secretCache := cache.ByObject{Label: labels.NewSelector().Add(*req)}
+	if opts.Namespace != "" {
+		secretCache.Namespaces = map[string]cache.Config{opts.Namespace: {}}
+	}
+	// The cache is keyed by GVK, so this also scopes PartialObjectMetadata informers for Secrets.
+	cacheOpts := cache.Options{
+		Mapper:   client_.RESTMapper(),
+		Scheme:   scheme,
+		ByObject: map[client.Object]cache.ByObject{&corev1.Secret{}: secretCache},
+	}
+	if opts.DeploymentNamespace != "" {
+		cacheOpts.DefaultNamespaces = map[string]cache.Config{opts.DeploymentNamespace: {}}
+	}
+	c1, err := cache.New(config, cacheOpts)
 	if err != nil {
 		return nil, err
 	}
 
-	go c1.Start(ctx)
-	c1.WaitForCacheSync(ctx)
-
 	s := &ResultStoreSecrets{
 		ctx:                      ctx,
 		client:                   client_,
-		allowWrite:               allowWrite,
-		writeNamespace:           writeNamespace,
+		allowWrite:               opts.AllowWrite,
+		writeNamespace:           opts.Namespace,
 		cache:                    c1,
-		clusterId:                clusterId,
-		keepCommandResultsCount:  keepCommandResultsCount,
-		keepValidateResultsCount: keepValidateResultsCount,
+		clusterKey:               clusterKey,
+		clusterIdKnown:           clusterIdKnown,
+		deploymentNamespace:      opts.DeploymentNamespace,
+		webUI:                    opts.ConnectionKey != "",
+		keepCommandResultsCount:  opts.KeepCommandResultsCount,
+		keepValidateResultsCount: opts.KeepValidateResultsCount,
 	}
-
+	// The scoped WebUI can display CLI results without the GitOps CRD or its RBAC.
+	// Do not start a permanently failing informer when list/watch is not available.
+	if s.webUI && s.deploymentNamespace != "" {
+		s.skipDeployments = !s.canWatchDeployments()
+	}
+	go c1.Start(ctx)
+	// No informers exist yet: wait for cache startup before serving direct list calls.
+	if !c1.WaitForCacheSync(ctx) {
+		return nil, ctx.Err()
+	}
 	return s, nil
+}
+
+func (s *ResultStoreSecrets) ClusterKey() string {
+	return s.clusterKey
+}
+
+func (s *ResultStoreSecrets) canWatchDeployments() bool {
+	c, ok := s.client.(client.WithWatch)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	ns := client.InNamespace(s.deploymentNamespace)
+	var deployments unstructured.UnstructuredList
+	deployments.SetGroupVersionKind(kluctlv1.GroupVersion.WithKind("KluctlDeploymentList"))
+	if err := c.List(ctx, &deployments, ns, client.Limit(1)); err != nil {
+		return false
+	}
+	w, err := c.Watch(ctx, &deployments, ns)
+	if err != nil {
+		return false
+	}
+	w.Stop()
+	return true
 }
 
 var invalidChars = regexp.MustCompile(`[^a-zA-Z0-9-]`)
@@ -121,8 +186,14 @@ func (s *ResultStoreSecrets) ensureWriteNamespace() error {
 	if !s.allowWrite {
 		return fmt.Errorf("result store is read-only")
 	}
+	if s.deploymentNamespace != "" {
+		return nil // Namespace mode only operates in a namespace provisioned by the administrator.
+	}
 	var ns corev1.Namespace
 	err := s.client.Get(s.ctx, client.ObjectKey{Name: s.writeNamespace}, &ns)
+	if errors.IsForbidden(err) {
+		return nil // Try the namespaced write itself, even if the namespace cannot be inspected.
+	}
 	if err != nil && errors.IsNotFound(err) {
 		ns := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
@@ -211,7 +282,7 @@ func (s *ResultStoreSecrets) WriteCommandResult(cr *result.CommandResult) error 
 		return err
 	}
 
-	err = s.cleanupOldCommandResults(cr.ProjectKey, cr.TargetKey)
+	err = s.cleanupOldCommandResults(cr.ProjectKey, cr.TargetKey, cr.Id)
 	if err != nil {
 		return err
 	}
@@ -227,14 +298,15 @@ func (s *ResultStoreSecrets) DeleteCommandResult(rsId string) error {
 		return fmt.Errorf("empty rsId is not allowed")
 	}
 
-	var tmp corev1.Secret
-	err := s.client.DeleteAllOf(s.ctx, &tmp,
-		client.InNamespace(s.writeNamespace),
-		client.MatchingLabels{
-			"kluctl.io/command-result-id": rsId,
-		})
-	if err != nil {
+	var l metav1.PartialObjectMetadataList
+	l.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "SecretList"})
+	if err := s.client.List(s.ctx, &l, client.InNamespace(s.writeNamespace), client.MatchingLabels{"kluctl.io/command-result-id": rsId}, client.HasLabels{"kluctl.io/result"}); err != nil {
 		return err
+	}
+	for _, secret := range l.Items {
+		if err := s.deleteResultSecret(client.ObjectKeyFromObject(&secret)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -300,7 +372,7 @@ func (s *ResultStoreSecrets) WriteValidateResult(vr *result.ValidateResult) erro
 		return err
 	}
 
-	err = s.cleanupValidateResults(vr.ProjectKey, vr.TargetKey)
+	err = s.cleanupValidateResults(vr.ProjectKey, vr.TargetKey, vr.Id)
 	if err != nil {
 		return err
 	}
@@ -308,12 +380,12 @@ func (s *ResultStoreSecrets) WriteValidateResult(vr *result.ValidateResult) erro
 	return nil
 }
 
-func (s *ResultStoreSecrets) cleanupOldCommandResults(project gittypes.ProjectKey, target result.TargetKey) error {
+func (s *ResultStoreSecrets) cleanupOldCommandResults(project gittypes.ProjectKey, target result.TargetKey, writtenId string) error {
 	if !s.allowWrite {
 		return fmt.Errorf("result store is read-only")
 	}
 
-	results, err := s.ListCommandResultSummaries(ListResultSummariesOptions{
+	results, err := s.doListCommandResultSummaries(ListResultSummariesOptions{
 		ProjectFilter: &project,
 	})
 	if err != nil {
@@ -323,22 +395,22 @@ func (s *ResultStoreSecrets) cleanupOldCommandResults(project gittypes.ProjectKe
 		return err
 	}
 
-	cnt := 0
+	remaining := s.keepCommandResultsCount
+	if remaining > 0 {
+		remaining-- // Keep the new result, even if timestamps tie with an older one.
+	}
 	for _, rs := range results {
-		if rs.TargetKey != target {
+		if rs.summary.TargetKey != target || (s.keepCommandResultsCount > 0 && rs.summary.Id == writtenId) {
 			continue
 		}
-		cnt++
-
-		if cnt > s.keepCommandResultsCount {
-			err := s.client.DeleteAllOf(s.ctx, &corev1.Secret{}, client.InNamespace(s.writeNamespace), client.MatchingLabels{
-				"kluctl.io/command-result-id": rs.Id,
-			})
-			if err != nil {
-				status.Warningf(s.ctx, "Failed to delete old command result %s: %s", rs.Id, err)
-			} else {
-				status.Infof(s.ctx, "Deleted old command result %s", rs.Id)
-			}
+		if remaining > 0 {
+			remaining--
+			continue
+		}
+		if err := s.deleteResultSecret(rs.name); err != nil {
+			status.Warningf(s.ctx, "Failed to delete old command result %s: %s", rs.summary.Id, err)
+		} else {
+			status.Infof(s.ctx, "Deleted old command result %s", rs.summary.Id)
 		}
 	}
 	return nil
@@ -347,6 +419,9 @@ func (s *ResultStoreSecrets) cleanupOldCommandResults(project gittypes.ProjectKe
 func (s *ResultStoreSecrets) cleanupOrphanedResults() error {
 	if !s.allowWrite {
 		return fmt.Errorf("result store is read-only")
+	}
+	if s.skipDeployments {
+		return nil // No deployment visibility is not evidence that results are orphaned.
 	}
 
 	commandResults, err := s.doListCommandResultSummaries(ListResultSummariesOptions{})
@@ -363,25 +438,22 @@ func (s *ResultStoreSecrets) cleanupOrphanedResults() error {
 		return err
 	}
 
-	deploymentsMap := map[result.KluctlDeploymentInfo]bool{}
+	deploymentsMap := map[client.ObjectKey]bool{}
 	for _, d := range deployments {
-		deploymentsMap[result.KluctlDeploymentInfo{Name: d.Deployment.Name, Namespace: d.Deployment.Namespace, ClusterId: s.clusterId}] = true
+		deploymentsMap[client.ObjectKeyFromObject(d.Deployment)] = true
 	}
 
 	tryDeleteResult := func(secretKey client.ObjectKey, deployment *result.KluctlDeploymentInfo, id string, t string) {
-		if secretKey.Namespace != s.writeNamespace {
+		if deployment.ClusterId != "" && deployment.ClusterId != s.clusterKey {
+			return // A different or unidentifiable cluster is not evidence that the deployment was deleted.
+		}
+		if s.deploymentNamespace != "" && deployment.Namespace != s.deploymentNamespace {
 			return
 		}
-		if _, ok := deploymentsMap[*deployment]; ok {
+		if deploymentsMap[client.ObjectKey{Name: deployment.Name, Namespace: deployment.Namespace}] {
 			return
 		}
-		secret := corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      secretKey.Name,
-				Namespace: secretKey.Namespace,
-			},
-		}
-		err := s.client.Delete(s.ctx, &secret)
+		err := s.deleteResultSecret(secretKey)
 		if err != nil {
 			status.Warningf(s.ctx, "Failed to delete orphaned %s %s for KluctlDeployment %s: %s", t, id, deployment.Name, err)
 		} else {
@@ -428,8 +500,8 @@ func (s *ResultStoreSecrets) StartCleanupOrphans() error {
 	return nil
 }
 
-func (s *ResultStoreSecrets) cleanupValidateResults(project gittypes.ProjectKey, target result.TargetKey) error {
-	results, err := s.ListValidateResultSummaries(ListResultSummariesOptions{
+func (s *ResultStoreSecrets) cleanupValidateResults(project gittypes.ProjectKey, target result.TargetKey, writtenId string) error {
+	results, err := s.doListValidateResultSummaries(ListResultSummariesOptions{
 		ProjectFilter: &project,
 	})
 	if err != nil {
@@ -439,27 +511,57 @@ func (s *ResultStoreSecrets) cleanupValidateResults(project gittypes.ProjectKey,
 		return err
 	}
 
-	cnt := 0
+	remaining := s.keepValidateResultsCount
+	if remaining > 0 {
+		remaining--
+	}
 	for _, rs := range results {
-		rs := rs
-
-		if rs.TargetKey != target {
+		if rs.summary.TargetKey != target || (s.keepValidateResultsCount > 0 && rs.summary.Id == writtenId) {
 			continue
 		}
-		cnt++
-
-		if cnt > s.keepValidateResultsCount {
-			err := s.client.DeleteAllOf(s.ctx, &corev1.Secret{}, client.InNamespace(s.writeNamespace), client.MatchingLabels{
-				"kluctl.io/validate-result-id": rs.Id,
-			})
-			if err != nil {
-				status.Warningf(s.ctx, "Failed to delete old validate result %s: %s", rs.Id, err)
-			} else {
-				status.Infof(s.ctx, "Deleted old validate result %s", rs.Id)
-			}
+		if remaining > 0 {
+			remaining--
+			continue
+		}
+		if err := s.deleteResultSecret(rs.name); err != nil {
+			status.Warningf(s.ctx, "Failed to delete old validate result %s: %s", rs.summary.Id, err)
+		} else {
+			status.Infof(s.ctx, "Deleted old validate result %s", rs.summary.Id)
 		}
 	}
 	return nil
+}
+
+func (s *ResultStoreSecrets) deleteResultSecret(key client.ObjectKey) error {
+	if s.writeNamespace == "" || key.Namespace != s.writeNamespace {
+		return fmt.Errorf("refusing to delete Secret %s outside result namespace %q", key, s.writeNamespace)
+	}
+	return client.IgnoreNotFound(s.client.Delete(s.ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}))
+}
+
+func (s *ResultStoreSecrets) listResultMetadata(l *metav1.PartialObjectMetadataList, idLabel string) error {
+	l.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "SecretList"})
+	opts := []client.ListOption{client.InNamespace(s.writeNamespace), client.HasLabels{"kluctl.io/result", idLabel}}
+	if s.allowWrite {
+		// Retention after a write needs fresh metadata, without starting a watch in the CLI.
+		return s.client.List(s.ctx, l, opts...)
+	}
+	return s.cache.List(s.ctx, l, opts...)
+}
+
+// Only the WebUI projection gets a local routing key. Persisted cluster IDs stay optional.
+func (s *ResultStoreSecrets) associateResult(target *result.TargetKey, deployment *result.KluctlDeploymentInfo) {
+	if !s.webUI {
+		return
+	}
+	if deployment == nil && (target.ClusterId == "" || !s.clusterIdKnown) {
+		target.ClusterId = s.clusterKey
+	}
+	if deployment != nil && (deployment.ClusterId == "" || !s.clusterIdKnown) {
+		// Controller results are stored on the controller cluster. Do not assign
+		// that identity to the target, which may be on another cluster.
+		deployment.ClusterId = s.clusterKey
+	}
 }
 
 type commandResultSummaryAndName struct {
@@ -469,8 +571,7 @@ type commandResultSummaryAndName struct {
 
 func (s *ResultStoreSecrets) doListCommandResultSummaries(options ListResultSummariesOptions) ([]commandResultSummaryAndName, error) {
 	var l metav1.PartialObjectMetadataList
-	l.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "SecretList"})
-	err := s.cache.List(s.ctx, &l, client.HasLabels{"kluctl.io/command-result-id"})
+	err := s.listResultMetadata(&l, "kluctl.io/command-result-id")
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +580,7 @@ func (s *ResultStoreSecrets) doListCommandResultSummaries(options ListResultSumm
 
 	for _, x := range l.Items {
 		summary, err := s.parseCommandSummary(x.GetAnnotations())
-		if err != nil {
+		if err != nil || summary == nil {
 			continue
 		}
 		if !FilterProject(summary.ProjectKey, options.ProjectFilter) {
@@ -523,11 +624,10 @@ func (s *ResultStoreSecrets) parseCommandSummary(a map[string]string) (*result.C
 	}
 
 	var summary result.CommandResultSummary
-	err := yaml.ReadYamlString(summaryJson, &summary)
-	if err != nil {
+	if err := yaml.ReadYamlString(summaryJson, &summary); err != nil {
 		return nil, err
 	}
-
+	s.associateResult(&summary.TargetKey, summary.KluctlDeployment)
 	return &summary, nil
 }
 
@@ -541,11 +641,10 @@ func (s *ResultStoreSecrets) parseValidateSummary(a map[string]string) (*result.
 	}
 
 	var summary result.ValidateResultSummary
-	err := yaml.ReadYamlString(summaryJson, &summary)
-	if err != nil {
+	if err := yaml.ReadYamlString(summaryJson, &summary); err != nil {
 		return nil, err
 	}
-
+	s.associateResult(&summary.TargetKey, summary.KluctlDeployment)
 	return &summary, nil
 }
 
@@ -624,9 +723,9 @@ func (s *ResultStoreSecrets) WatchCommandResultSummaries(options ListResultSumma
 
 func (s *ResultStoreSecrets) GetCommandResult(options GetCommandResultOptions) (*result.CommandResult, error) {
 	var l corev1.SecretList
-	err := s.client.List(s.ctx, &l, client.MatchingLabels{
+	err := s.client.List(s.ctx, &l, client.InNamespace(s.writeNamespace), client.MatchingLabels{
 		"kluctl.io/command-result-id": options.Id,
-	})
+	}, client.HasLabels{"kluctl.io/result"})
 	if err != nil {
 		return nil, err
 	}
@@ -681,6 +780,7 @@ func (s *ResultStoreSecrets) GetCommandResult(options GetCommandResultOptions) (
 		cr.Objects = objects
 	}
 
+	s.associateResult(&cr.TargetKey, cr.KluctlDeployment)
 	return &cr, nil
 }
 
@@ -691,8 +791,7 @@ type validateResultSummaryAndName struct {
 
 func (s *ResultStoreSecrets) doListValidateResultSummaries(options ListResultSummariesOptions) ([]validateResultSummaryAndName, error) {
 	var l metav1.PartialObjectMetadataList
-	l.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "SecretList"})
-	err := s.cache.List(s.ctx, &l, client.HasLabels{"kluctl.io/validate-result-id"})
+	err := s.listResultMetadata(&l, "kluctl.io/validate-result-id")
 	if err != nil {
 		return nil, err
 	}
@@ -701,7 +800,7 @@ func (s *ResultStoreSecrets) doListValidateResultSummaries(options ListResultSum
 
 	for _, x := range l.Items {
 		summary, err := s.parseValidateSummary(x.GetAnnotations())
-		if err != nil {
+		if err != nil || summary == nil {
 			continue
 		}
 		if !FilterProject(summary.ProjectKey, options.ProjectFilter) {
@@ -810,9 +909,9 @@ func (s *ResultStoreSecrets) WatchValidateResultSummaries(options ListResultSumm
 
 func (s *ResultStoreSecrets) GetValidateResult(options GetValidateResultOptions) (*result.ValidateResult, error) {
 	var l corev1.SecretList
-	err := s.client.List(s.ctx, &l, client.MatchingLabels{
+	err := s.client.List(s.ctx, &l, client.InNamespace(s.writeNamespace), client.MatchingLabels{
 		"kluctl.io/validate-result-id": options.Id,
-	})
+	}, client.HasLabels{"kluctl.io/result"})
 	if err != nil {
 		return nil, err
 	}
@@ -837,12 +936,16 @@ func (s *ResultStoreSecrets) GetValidateResult(options GetValidateResultOptions)
 		return nil, err
 	}
 
+	s.associateResult(&vr.TargetKey, vr.KluctlDeployment)
 	return &vr, nil
 }
 
 func (s *ResultStoreSecrets) ListKluctlDeployments() ([]WatchKluctlDeploymentEvent, error) {
+	if s.skipDeployments {
+		return nil, nil
+	}
 	var l kluctlv1.KluctlDeploymentList
-	err := s.cache.List(s.ctx, &l)
+	err := s.cache.List(s.ctx, &l, client.InNamespace(s.deploymentNamespace))
 	if err != nil {
 		return nil, err
 	}
@@ -852,7 +955,7 @@ func (s *ResultStoreSecrets) ListKluctlDeployments() ([]WatchKluctlDeploymentEve
 		o.Kind = kluctlv1.KluctlDeploymentKind
 		o.APIVersion = kluctlv1.GroupVersion.String()
 		ret = append(ret, WatchKluctlDeploymentEvent{
-			ClusterId:  s.clusterId,
+			ClusterId:  s.clusterKey,
 			Deployment: o,
 		})
 	}
@@ -861,6 +964,10 @@ func (s *ResultStoreSecrets) ListKluctlDeployments() ([]WatchKluctlDeploymentEve
 
 func (s *ResultStoreSecrets) WatchKluctlDeployments() (<-chan WatchKluctlDeploymentEvent, context.CancelFunc, error) {
 	ch := make(chan WatchKluctlDeploymentEvent)
+	if s.skipDeployments {
+		close(ch)
+		return ch, func() {}, nil
+	}
 
 	buildEvent := func(obj any) *WatchKluctlDeploymentEvent {
 		var o *kluctlv1.KluctlDeployment
@@ -878,7 +985,7 @@ func (s *ResultStoreSecrets) WatchKluctlDeployments() (<-chan WatchKluctlDeploym
 		o.APIVersion = kluctlv1.GroupVersion.String()
 		return &WatchKluctlDeploymentEvent{
 			Deployment: o,
-			ClusterId:  s.clusterId,
+			ClusterId:  s.clusterKey,
 		}
 	}
 
@@ -925,8 +1032,11 @@ func (s *ResultStoreSecrets) WatchKluctlDeployments() (<-chan WatchKluctlDeploym
 }
 
 func (s *ResultStoreSecrets) GetKluctlDeployment(clusterId string, name string, namespace string) (*kluctlv1.KluctlDeployment, error) {
-	if s.clusterId != clusterId {
-		return nil, fmt.Errorf("clusterId does not match")
+	if s.clusterKey != clusterId {
+		return nil, fmt.Errorf("cluster does not match")
+	}
+	if s.skipDeployments || (s.deploymentNamespace != "" && namespace != s.deploymentNamespace) {
+		return nil, fmt.Errorf("KluctlDeployment %s/%s is not in the watched scope", namespace, name)
 	}
 
 	var k kluctlv1.KluctlDeployment

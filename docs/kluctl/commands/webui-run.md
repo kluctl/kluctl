@@ -32,6 +32,7 @@ Misc arguments:
       --in-cluster[=true|false]       This enables in-cluster functionality. This also enforces authentication.
       --in-cluster-context string     The context to use fo in-cluster functionality.
       --kubeconfig existingfile       Overrides the kubeconfig to use.
+  -n, --namespace string              Only watch results and deployments in this namespace.
       --only-api[=true|false]         Only serve API without the actual UI.
       --path-prefix string            Specify the prefix of the path to serve the webui on. This is required when
                                       using a reverse proxy, ingress or gateway that serves the webui on another

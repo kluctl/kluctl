@@ -92,7 +92,11 @@ func prepareProject(ctx context.Context,
 	}()
 
 	var err error
-	pp.j2, err = kluctl_jinja2.NewKluctlJinja2(ctx, true, r.UseSystemPython)
+	pp.j2, err = kluctl_jinja2.NewRenderer(ctx, kluctl_jinja2.RendererOptions{
+		Strict:                true,
+		UseSystemPython:       r.UseSystemPython,
+		ExperimentalMiniJinja: r.ExperimentalMiniJinja,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -631,9 +635,22 @@ func (pt *preparedTarget) loadTarget(ctx context.Context, p *kluctl_project.Load
 		props.ContextOverride = *pt.pp.obj.Spec.Context
 	}
 
+	namespace, err := p.ResolveTargetNamespace(props.TargetName, pt.pp.obj.Spec.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	if namespace != "" {
+		if err := k8s2.ValidateNamespace(namespace); err != nil {
+			return nil, err
+		}
+	}
+
 	restConfig, contextName, err := p.LoadK8sConfig(ctx, props.TargetName, props.ContextOverride, props.OfflineK8s)
 	if err != nil {
 		return nil, err
+	}
+	if restConfig == nil && namespace != "" {
+		return nil, fmt.Errorf("namespace mode requires Kubernetes API discovery")
 	}
 
 	discovery, mapper, err := k8s2.CreateDiscoveryAndMapper(ctx, restConfig)
@@ -645,6 +662,8 @@ func (pt *preparedTarget) loadTarget(ctx context.Context, p *kluctl_project.Load
 	if err != nil {
 		return nil, err
 	}
+
+	k.Namespace = namespace
 
 	targetContext, err := target_context.NewTargetContext(ctx, p, contextName, k, props)
 	if err != nil {
@@ -864,6 +883,9 @@ func (pt *preparedTarget) kluctlDelete(ctx context.Context, discriminator string
 	if err != nil {
 		return nil, err
 	}
+
+	// Use the last reconciled namespace, just as we use the last reconciled discriminator.
+	k.Namespace = pt.pp.obj.Status.TargetNamespace
 
 	cmdResult := cmd.Run(ctx, k, func(refs []k8s.ObjectRef) error {
 		pt.printDeletedRefs(ctx, refs)

@@ -26,6 +26,25 @@ Generally, everything that is possible with Jinja2 is possible in kluctl configu
 read into the [Jinja2 documentation](https://jinja.palletsprojects.com/en/3.1.x/templates/) to understand what exactly
 is possible and how to use it.
 
+## Experimental MiniJinja engine
+
+Future Kluctl releases will ship without Python Jinja2. To prepare for the switch, try rendering your existing projects
+with `--experimental-minijinja` and compare the results with the default engine:
+
+```sh
+kluctl render --experimental-minijinja --offline-kubernetes --print-all
+```
+
+The flag is also available on `kluctl controller run` for GitOps deployments. You can set
+`KLUCTL_EXPERIMENTAL_MINIJINJA=true` instead of passing the flag. Python Jinja2 is still the default for now;
+`--use-system-python` has no effect when MiniJinja is enabled.
+
+[MiniJinja for Go](https://github.com/mitsuhiko/minijinja/tree/main/minijinja-go) implements the Jinja template language,
+but it is not an exact replacement for Python Jinja2. See [Filters](./filters.md#built-in-filters) for filter availability
+and [Functions](./functions.md) for globals, [supported string methods](./functions.md#string-methods), and time
+arithmetic. JSON and YAML serialization can produce different text, and some Python-specific methods and extensions
+are not available.
+
 ## .templateignore
 In some cases it is required to exclude specific files from templating, for example when the contents conflict with
 the used template engine (e.g. Go templates conflict with Jinja2 and cause errors). In such cases, you can place

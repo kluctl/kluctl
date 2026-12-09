@@ -1,9 +1,11 @@
 package jinja2
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -32,7 +34,8 @@ type Jinja2 struct {
 	globCache   map[string]interface{}
 	mutex       sync.Mutex
 
-	defaultOptions jinja2Options
+	defaultOptions RenderOptions
+	render         RenderFunc
 }
 
 type RenderJob struct {
@@ -49,6 +52,20 @@ type Jinja2Error struct {
 
 func (m *Jinja2Error) Error() string {
 	return m.error
+}
+
+// RenderFunc renders preprocessed jobs without using Python. File jobs contain
+// resolved paths. It sets Result or Error for each job and may be called concurrently.
+type RenderFunc func(jobs []*RenderJob, isString bool, opts RenderOptions) error
+
+// NewWithRenderer uses the same rendering API (including directory and struct
+// rendering) as NewJinja2, but does not initialize or start Python.
+func NewWithRenderer(render RenderFunc, opts ...Jinja2Opt) *Jinja2 {
+	j := &Jinja2{render: render, globCache: map[string]interface{}{}}
+	for _, o := range opts {
+		o(&j.defaultOptions)
+	}
+	return j
 }
 
 func NewJinja2(name string, parallelism int, opts ...Jinja2Opt) (*Jinja2, error) {
@@ -126,11 +143,17 @@ func NewJinja2(name string, parallelism int, opts ...Jinja2Opt) (*Jinja2, error)
 func (j *Jinja2) checkPythonVersion() error {
 	cmd, err := j.ep.PythonCmd("-c", `import platform; print(platform.python_version())`)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to prepare Python version check: %w", err)
 	}
 	v, err := cmd.Output()
 	if err != nil {
-		return err
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+				return fmt.Errorf("failed to check Python version using %q: %w: %s", cmd.Path, err, stderr)
+			}
+		}
+		return fmt.Errorf("failed to check Python version using %q: %w", cmd.Path, err)
 	}
 	v2, err := semver.NewVersion(strings.TrimSpace(string(v)))
 	if err != nil {
@@ -150,6 +173,9 @@ func (j *Jinja2) Close() {
 }
 
 func (j *Jinja2) Cleanup() {
+	if j.render != nil {
+		return
+	}
 	_ = j.rendererSrc.Cleanup()
 	_ = j.jinja2Lib.Cleanup()
 
@@ -159,9 +185,7 @@ func (j *Jinja2) Cleanup() {
 }
 
 func (j *Jinja2) RenderStrings(jobs []*RenderJob, opts ...Jinja2Opt) error {
-	pj := <-j.pj
-	defer func() { j.pj <- pj }()
-	return pj.renderHelper(jobs, true, opts)
+	return j.renderJobs(jobs, true, opts)
 }
 
 func (j *Jinja2) RenderString(template string, opts ...Jinja2Opt) (string, error) {
@@ -179,9 +203,7 @@ func (j *Jinja2) RenderString(template string, opts ...Jinja2Opt) (string, error
 }
 
 func (j *Jinja2) RenderFiles(jobs []*RenderJob, opts ...Jinja2Opt) error {
-	pj := <-j.pj
-	defer func() { j.pj <- pj }()
-	return pj.renderHelper(jobs, false, opts)
+	return j.renderJobs(jobs, false, opts)
 }
 
 func (j *Jinja2) RenderFile(template string, opts ...Jinja2Opt) (string, error) {
@@ -221,10 +243,7 @@ func (j *Jinja2) getGlob(pattern string) (*glob.Pattern, error) {
 func (j *Jinja2) RenderDirectory(sourceDir string, targetDir string, excludePatterns []string, opts ...Jinja2Opt) error {
 	var jobs []*RenderJob
 
-	tmpOpts := j.defaultOptions
-	for _, o := range opts {
-		o(&tmpOpts)
-	}
+	tmpOpts := j.resolveOptions(opts)
 
 	rootDir := sourceDir
 	subdir := ""

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/kluctl/kluctl/v2/e2e/test-utils"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 	"os"
@@ -22,9 +21,6 @@ var mergedKubeconfig string
 var defaultClusters = []*test_utils.EnvTestCluster{defaultCluster1, defaultCluster2, gitopsCluster}
 
 func startDefaultClusters() {
-	defaultCluster2.InitWebhookCallback(schema.GroupVersionResource{
-		Version: "v1", Resource: "configmaps",
-	}, true)
 	gitopsCluster.CRDDirectoryPaths = []string{"../config/crd/bases"}
 
 	var wg sync.WaitGroup

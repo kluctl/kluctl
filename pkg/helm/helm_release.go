@@ -204,6 +204,12 @@ func (hr *Release) doRender(ctx context.Context, k *k8s.K8sCluster, k8sVersion s
 	if hr.Config.Namespace != nil {
 		namespace = *hr.Config.Namespace
 	}
+	if k != nil && k.Namespace != "" {
+		if hr.Config.Namespace != nil && namespace != k.Namespace {
+			return fmt.Errorf("Helm release %s is outside namespace %q (requested %q)", hr.Config.ReleaseName, k.Namespace, namespace)
+		}
+		namespace = k.Namespace
+	}
 
 	client := action.NewInstall(cfg)
 	client.KubeVersion = &cfg.Capabilities.KubeVersion

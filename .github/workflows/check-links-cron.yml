@@ -1,9 +1,7 @@
 name: Check Markdown links
 
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
   schedule:
     # Run everyday at 9:00 AM (See https://pubs.opengroup.org/onlinepubs/9699919799/utilities/crontab.html#tag_20_25_07)
     - cron: "0 9 * * *"
@@ -11,8 +9,8 @@ on:
 jobs:
   markdown-link-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Check links on changed files
-        run: |
-          make markdown-link-check
+      - name: Check local and external documentation links
+        run: make markdown-link-check

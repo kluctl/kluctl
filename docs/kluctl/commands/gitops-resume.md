@@ -59,8 +59,8 @@ Misc arguments:
 Command Results:
   Configure how command results are stored.
 
-      --command-result-namespace string   Override the namespace to be used when writing command results. (default
-                                          "kluctl-results")
+      --command-result-namespace string   Namespace for command results. The default for writes is kluctl-results,
+                                          or the namespace set by --namespace in deployment commands.
 
 ```
 <!-- END SECTION -->

@@ -118,25 +118,14 @@ func (s *TestHelmRepo) buildOciRegistryClient(t *testing.T) *registry2.Client {
 	opts = append(opts, registry2.ClientOptHTTPClient(s.HttpServer.Server.Client()))
 
 	if s.HttpServer.Password != "" {
-		tmpConfigFile := filepath.Join(t.TempDir(), "config.json")
-		opts = append(opts, registry2.ClientOptCredentialsFile(tmpConfigFile))
+		// Keep uploader credentials in memory so pull tests cannot pick them up
+		// from a native credential helper, even when using temporary config files.
+		opts = append(opts, registry2.ClientOptBasicAuth(s.HttpServer.Username, s.HttpServer.Password))
 	}
 
 	registryClient, err := registry2.NewClient(opts...)
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	if s.HttpServer.Password != "" {
-		var loginOpts []registry2.LoginOption
-		loginOpts = append(loginOpts, registry2.LoginOptBasicAuth(s.HttpServer.Username, s.HttpServer.Password))
-		if !s.HttpServer.TLSEnabled {
-			loginOpts = append(loginOpts, registry2.LoginOptInsecure(true))
-		}
-		err = registryClient.Login(s.URL.Host, loginOpts...)
-		if err != nil {
-			t.Fatal(err)
-		}
 	}
 	return registryClient
 }
@@ -171,10 +160,6 @@ func (s *TestHelmRepo) startOciRepo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	}
-
-	if registryClient != nil {
-		registryClient.Logout(s.URL.Host)
 	}
 }
 

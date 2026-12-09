@@ -57,12 +57,16 @@ func newK8sClients(k *K8sCluster, count int) (*k8sClients, error) {
 func (kc *k8sClients) newClientEntry() (*parallelClientEntry, error) {
 	p := &parallelClientEntry{}
 
-	p.config = WrapConfigWithAccessDeniedLogger(kc.k.ctx, kc.k.config)
+	var err error
+	p.config, err = kc.k.ToRESTConfig()
+	if err != nil {
+		return nil, err
+	}
+	p.config = WrapConfigWithAccessDeniedLogger(kc.k.ctx, p.config)
 	p.config.QPS = 10
 	p.config.Burst = 20
 	p.config.WarningHandler = p
 
-	var err error
 	p.httpClient, err = rest.HTTPClientFor(p.config)
 	if err != nil {
 		return nil, err

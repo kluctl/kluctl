@@ -18,32 +18,28 @@ package commands
 import (
 	"context"
 	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"time"
 
-	go_container_logs "github.com/google/go-containerregistry/pkg/logs"
+	"charm.land/lipgloss/v2"
+	charmlog "charm.land/log/v2"
+	"github.com/Masterminds/semver/v3"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/google/gops/agent"
 	status2 "github.com/kluctl/kluctl/lib/status"
 	"github.com/kluctl/kluctl/lib/yaml"
 	"github.com/kluctl/kluctl/v2/pkg/prompts"
-	flag "github.com/spf13/pflag"
-	ctrl "sigs.k8s.io/controller-runtime"
-
-	"github.com/Masterminds/semver/v3"
 	"github.com/kluctl/kluctl/v2/pkg/utils"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
 	"github.com/kluctl/kluctl/v2/pkg/version"
-	"github.com/mattn/go-colorable"
-	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
+	flag "github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"k8s.io/klog/v2"
 )
 
 const latestReleaseUrl = "https://api.github.com/repos/kluctl/kluctl/releases/latest"
@@ -57,7 +53,8 @@ type GlobalFlags struct {
 	GopsAgent     bool   `group:"global" help:"Start gops agent in the background"`
 	GopsAgentAddr string `group:"global" help:"Specify the address:port to use for the gops agent" default:"127.0.0.1:0"`
 
-	UseSystemPython bool `group:"global" help:"Use the system Python instead of the embedded Python."`
+	UseSystemPython       bool `group:"global" help:"Use the system Python instead of the embedded Python."`
+	ExperimentalMinijinja bool `group:"global" help:"Use the experimental MiniJinja engine instead of Python Jinja2."`
 }
 
 type cli struct {
@@ -100,55 +97,36 @@ var flagGroups = []groupInfo{
 
 var origStderr = os.Stderr
 
-// we must determine isTerminal before we override os.Stderr
-var isTerminal = isatty.IsTerminal(os.Stderr.Fd())
-
-func initStatusHandlerAndPrompts(ctx context.Context, debug bool, noColor bool) context.Context {
+func initStatusHandlerAndPrompts(ctx context.Context, out *os.File, debug, noColor bool) (context.Context, *charmlog.Logger) {
 	var sh status2.StatusHandler
 	var pp prompts.PromptProvider
-	if !debug && isTerminal {
-		sh = status2.NewMultiLineStatusHandler(ctx, origStderr, isTerminal && !noColor, false)
+	var logger *charmlog.Logger
+	if !debug && isTerminalOutput(out) {
+		color := colorEnabled(out, noColor)
+		live := status2.NewMultiLineStatusHandler(ctx, out, color, false)
+		sh = live
+		logger = newCLILogger(live, color, false)
 		pp = &prompts.StatusAndStdinPromptProvider{}
 	} else {
+		logger = newCLILogger(out, false, debug)
 		sh = status2.NewSimpleStatusHandler(func(level status2.Level, message string) {
-			_, _ = fmt.Fprintf(origStderr, "%s\n", message)
+			message = ansi.Strip(message)
+			switch level {
+			case status2.LevelTrace:
+				logger.Debug(message)
+			case status2.LevelWarning:
+				logger.Warn(message)
+			case status2.LevelError:
+				logger.Error(message)
+			default:
+				_, _ = fmt.Fprintln(out, message)
+			}
 		}, debug)
-		pp = &prompts.SimplePromptProvider{Out: origStderr}
+		pp = &prompts.SimplePromptProvider{Out: out}
 	}
 	ctx = status2.NewContext(ctx, sh)
 	ctx = prompts.NewContext(ctx, pp)
-
-	return ctx
-}
-
-func redirectLogsAndStderr(ctx context.Context) {
-	f := func(line string) {
-		status2.Info(ctx, line)
-	}
-
-	lr1 := status2.NewLineRedirector(f)
-	lr2 := status2.NewLineRedirector(f)
-
-	klog.LogToStderr(false)
-	klog.SetOutput(lr1)
-	log.SetOutput(lr2)
-	ctrl.SetLogger(klog.NewKlogr())
-
-	go_container_logs.Warn.SetOutput(status2.NewLineRedirector(func(line string) {
-		status2.Warning(ctx, line)
-	}))
-
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		panic(err)
-	}
-
-	go func() {
-		x := status2.NewLineRedirector(f)
-		_, _ = io.Copy(x, pr)
-	}()
-
-	os.Stderr = pw
+	return ctx, logger
 }
 
 func setupGops(flags *GlobalFlags) error {
@@ -244,24 +222,26 @@ func (c *cli) Run(ctx context.Context) error {
 	return flag.ErrHelp
 }
 
-func initViper() {
+var initViper = sync.OnceValue(func() error {
 	viper.SetConfigName("config")
 	viper.SetConfigType("yaml")
 	viper.AddConfigPath("/etc/kluctl/")
 	viper.AddConfigPath("$HOME/.kluctl")
 	if err := viper.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			_, _ = fmt.Fprintf(os.Stderr, "%s\n", err.Error())
-			os.Exit(1)
+			return err
 		}
 	}
-}
+	return nil
+})
 
-func Main() {
-	colorable.EnableColorsStdout(nil)
+func Main() int {
+	lipgloss.EnableLegacyWindowsANSI(os.Stdout)
+	lipgloss.EnableLegacyWindowsANSI(origStderr)
 	ctx := context.Background()
 
 	didSetupStatusHandler := false
+	var stopLogging func()
 
 	err := Execute(ctx, os.Args[1:], func(ctxIn context.Context) (context.Context, error) {
 		cmd := getCobraCommand(ctxIn)
@@ -276,11 +256,15 @@ func Main() {
 			return ctx, err
 		}
 
-		ctx = initStatusHandlerAndPrompts(ctxIn, flags.Debug, flags.NoColor)
+		ctxWithStatus, logger := initStatusHandlerAndPrompts(ctxIn, origStderr, flags.Debug, flags.NoColor)
+		ctx = ctxWithStatus
 		didSetupStatusHandler = true
 
 		if cmd.Parent() == nil || (cmd.Name() != "run" && cmd.Parent().Name() != "controller") {
-			redirectLogsAndStderr(ctx)
+			stopLogging, err = redirectLogsAndStderr(logger)
+			if err != nil {
+				return ctx, err
+			}
 		}
 
 		if !flags.NoUpdateCheck {
@@ -297,6 +281,10 @@ func Main() {
 		cpuProfileFile = nil
 	}
 
+	if stopLogging != nil {
+		stopLogging()
+	}
+
 	if err != nil {
 		if didSetupStatusHandler {
 			status2.Error(ctx, err.Error())
@@ -311,8 +299,9 @@ func Main() {
 	}
 
 	if err != nil {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 type cobraCmdContextKey struct{}
@@ -335,6 +324,9 @@ func getCobraGlobalFlags(ctx context.Context) *GlobalFlags {
 }
 
 func Execute(ctx context.Context, args []string, preRun func(ctx context.Context) (context.Context, error)) error {
+	if err := initViper(); err != nil {
+		return err
+	}
 	root := cli{}
 	rootCmd, err := buildRootCobraCmd(&root, "kluctl",
 		"Deploy and manage complex deployments on Kubernetes",
@@ -379,12 +371,11 @@ composed of multiple smaller parts (Helm/Kustomize/...) in a manageable and unif
 				return err
 			}
 		}
+		if root.ExperimentalMinijinja {
+			status2.Warning(cmd.Context(), "Using the experimental MiniJinja renderer. Rendered output may differ from Python Jinja2.")
+		}
 		return nil
 	}
 
 	return rootCmd.Execute()
-}
-
-func init() {
-	initViper()
 }

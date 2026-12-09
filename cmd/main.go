@@ -16,13 +16,31 @@ limitations under the License.
 package main
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/kluctl/kluctl/v2/cmd/kluctl/commands"
+	"github.com/kluctl/kluctl/v2/internal/gitwrapper"
 	version2 "github.com/kluctl/kluctl/v2/pkg/version"
 )
 
 var version = "0.0.0"
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	if code, handled := gitwrapper.Dispatch(os.Args); handled {
+		return code
+	}
+	cleanup, err := gitwrapper.Install()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to install Git wrapper: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
 	version2.SetVersion(version)
-	commands.Main()
+	return commands.Main()
 }

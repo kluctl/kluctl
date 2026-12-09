@@ -404,6 +404,12 @@ spec:
                   1. Set it manually to the value found in status.lastObjectsHash.
                   2. Use the Kluctl Webui to manually approve a deployment, which will set this field appropriately.
                 type: string
+              namespace:
+                description: Namespace enables namespace mode for the deployment,
+                  overriding the target's namespace.
+                maxLength: 63
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
               noWait:
                 default: false
                 description: |-
@@ -840,6 +846,10 @@ spec:
                 required:
                 - clusterId
                 type: object
+              targetNamespace:
+                description: TargetNamespace is the resolved namespace mode setting
+                  used for finalization.
+                type: string
               validateRequestResult:
                 properties:
                   commandError:
