@@ -326,6 +326,8 @@ func buildResultStoreRO(ctx context.Context, restConfig *rest.Config, mapper met
 		return nil, nil
 	}
 
+	restConfig = k8s.WrapConfigWithAccessDeniedLogger(ctx, restConfig)
+
 	c, err := client2.NewWithWatch(restConfig, client2.Options{
 		Mapper: mapper,
 	})
@@ -345,6 +347,8 @@ func buildResultStoreRW(ctx context.Context, restConfig *rest.Config, mapper met
 	if flags == nil || !flags.WriteCommandResult {
 		return nil, nil
 	}
+
+	restConfig = k8s.WrapConfigWithAccessDeniedLogger(ctx, restConfig)
 
 	c, err := client2.NewWithWatch(restConfig, client2.Options{
 		Mapper: mapper,

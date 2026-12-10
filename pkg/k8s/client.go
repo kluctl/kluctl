@@ -62,6 +62,7 @@ func (kc *k8sClients) newClientEntry() (*parallelClientEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.config = WrapConfigWithAccessDeniedLogger(kc.k.ctx, p.config)
 	p.config.QPS = 10
 	p.config.Burst = 20
 	p.config.WarningHandler = p

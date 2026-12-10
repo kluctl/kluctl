@@ -358,7 +358,7 @@ func outputCommandResult(ctx context.Context, cmdCtx *commandCtx, flags args.Out
 
 		resultStoreErr = cmdCtx.resultStore.WriteCommandResult(cr)
 		if errors.IsForbidden(resultStoreErr) && !cmdCtx.resultStoreRequired {
-			status.Warning(ctx, "Not enough permissions to write to the result store.")
+			status.Warning(ctx, "Not enough permissions to write to the result store. (run kluctl with \"--debug\" to see which resources were inaccessible)")
 			s.Warning()
 			resultStoreErr = nil
 		} else if resultStoreErr != nil {
