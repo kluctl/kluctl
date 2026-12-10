@@ -3,13 +3,17 @@ package commands
 import (
 	"context"
 	"fmt"
+	"net/netip"
+	"os"
+	"os/signal"
+	"syscall"
+
 	"github.com/kluctl/kluctl/lib/status"
 	"github.com/kluctl/kluctl/v2/cmd/kluctl/args"
 	"github.com/kluctl/kluctl/v2/pkg/results"
 	"github.com/kluctl/kluctl/v2/pkg/webui"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	"net/netip"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -100,6 +104,13 @@ func (cmd *webuiRunCmd) buildAuthConfig(ctx context.Context, c client.Client) (w
 }
 
 func (cmd *webuiRunCmd) Run(ctx context.Context) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Restore the default signal behavior after cancellation so a second
+	// interrupt can still force an exit if startup or cleanup is blocked.
+	stopReset := context.AfterFunc(ctx, stop)
+	defer stopReset()
+
 	if !cmd.OnlyApi && !webui.IsWebUiBuildIncluded() {
 		return fmt.Errorf("this build of Kluctl does not have the webui embedded")
 	}

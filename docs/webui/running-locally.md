@@ -12,7 +12,8 @@ weight: 20
 
 The Kluctl Webui can be run locally by simply invoking [`kluctl webui run`](../kluctl/commands/webui-run.md).
 It will by default connect to your local Kubeconfig Context and expose the Webui on `localhost`. It will also open
-the browser for you.
+the browser for you. Closing the browser tab does not stop the local server.
+To stop it, press `Ctrl+C` in the terminal or send the process `SIGTERM`.
 
 ## Namespace-only access
 

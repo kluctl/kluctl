@@ -3,6 +3,12 @@ package webui
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	gittypes "github.com/kluctl/kluctl/lib/git/types"
 	"github.com/kluctl/kluctl/lib/status"
@@ -14,17 +20,12 @@ import (
 	"github.com/kluctl/kluctl/v2/pkg/types/result"
 	"github.com/kluctl/kluctl/v2/pkg/utils"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
-	"io/fs"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
-	"net"
-	"net/http"
-	"os"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"time"
 )
 
 const webuiManager = "kluctl-webui"
@@ -176,7 +177,30 @@ func (s *CommandResultsServer) Run(host string, port int, openBrowser bool) erro
 		}
 	}
 
-	return httpServer.Serve(listener)
+	return serveHTTP(s.ctx, &httpServer, listener)
+}
+
+func serveHTTP(ctx context.Context, server *http.Server, listener net.Listener) error {
+	shutdownDone := make(chan error, 1)
+	stopShutdown := context.AfterFunc(ctx, func() {
+		// Use a fresh context: the serving context is already canceled.
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err := server.Shutdown(shutdownCtx)
+		if err != nil {
+			// Don't leave the server alive if a request ignores cancellation.
+			err = server.Close()
+		}
+		shutdownDone <- err
+	})
+	err := server.Serve(listener)
+	if !stopShutdown() {
+		shutdownErr := <-shutdownDone
+		if err == http.ErrServerClosed {
+			return shutdownErr
+		}
+	}
+	return err
 }
 
 func (s *CommandResultsServer) startUpdateLogs() error {

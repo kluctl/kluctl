@@ -37,7 +37,7 @@ func (s *CommandResultsServer) logsHandler(gctx *gin.Context) {
 	}
 	defer conn.Close(websocket.StatusInternalError, "the sky is falling")
 
-	ctx := conn.CloseRead(gctx)
+	ctx := conn.CloseRead(gctx.Request.Context())
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
