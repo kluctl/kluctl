@@ -55,7 +55,7 @@ require (
 	github.com/hexops/gotextdiff v1.0.3
 	github.com/huandu/xstrings v1.6.7
 	github.com/jinzhu/copier v0.4.0
-	github.com/kluctl/go-embed-python v0.0.0-3.14.10-20261110-1
+	github.com/kluctl/go-embed-python v0.0.0-3.15.2-20261110-1
 	github.com/kluctl/kluctl/lib v0.0.0
 	github.com/mitsuhiko/minijinja/minijinja-go/v2 v2.24.1-0.20260915194447-7e952a395b47
 	github.com/ohler55/ojg v1.28.10
@@ -73,10 +73,10 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/tkrajina/typescriptify-golang-structs v0.2.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.44.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
