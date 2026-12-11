@@ -16,14 +16,14 @@ require (
 	github.com/gobwas/glob v1.1.0
 	github.com/hashicorp/go-multierror v1.1.1
 	github.com/kevinburke/ssh_config v1.6.0
-	github.com/kluctl/go-embed-python v0.0.0-3.14.10-20261110-1
+	github.com/kluctl/go-embed-python v0.0.0-3.15.2-20261110-1
 	github.com/mitchellh/reflectwalk v1.0.2
 	github.com/rogpeppe/go-internal v1.16.0
 	github.com/stretchr/testify v1.12.1
 	github.com/xanzy/ssh-agent v0.3.3
 	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.44.0
 	k8s.io/apimachinery v0.37.3
 	k8s.io/client-go v0.37.3
