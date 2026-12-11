@@ -39,6 +39,11 @@ The flag is also available on `kluctl controller run` for GitOps deployments. Yo
 `KLUCTL_EXPERIMENTAL_MINIJINJA=true` instead of passing the flag. Python Jinja2 is still the default for now;
 `--use-system-python` has no effect when MiniJinja is enabled.
 
+When Python Jinja2 is selected, Kluctl also tries rendering with MiniJinja. If MiniJinja fails or produces
+semantically different YAML, Kluctl warns and still uses the Python Jinja2 output. The warning lists up to five
+structural differences, including YAML field paths, changed types, and fields present in only one engine's output.
+The warnings include YAML keys, but not field values or raw renderer errors. YAML formatting alone does not trigger a warning.
+
 [MiniJinja for Go](https://github.com/mitsuhiko/minijinja/tree/main/minijinja-go) implements the Jinja template language,
 but it is not an exact replacement for Python Jinja2. See [Filters](./filters.md#built-in-filters) for filter availability
 and [Functions](./functions.md) for globals, [supported string methods](./functions.md#string-methods), and time
