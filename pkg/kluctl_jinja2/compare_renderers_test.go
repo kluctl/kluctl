@@ -21,8 +21,12 @@ func TestCompareRenderers(t *testing.T) {
 		wantReason string
 	}{
 		{name: "formatting only", primary: "a: 1\nb: 'text'\n---\n- 2\n- 3", shadow: "{b: text, a: 1} # comment\n---\n[2, 3]"},
-		{name: "second document differs", primary: "a: 1\n---\n[2, 3]", shadow: "a: 1\n---\n[3, 2]", wantReason: "the rendered YAML differs"},
-		{name: "scalar type differs", primary: "a: 1", shadow: "a: '1'", wantReason: "the rendered YAML differs"},
+		{name: "second document differs", primary: "a: 1\n---\n[2, 3]", shadow: "a: 1\n---\n[3, 2]", wantReason: "document 2[0]: value changed; document 2[1]: value changed"},
+		{name: "scalar type differs", primary: "a: 1", shadow: "a: '1'", wantReason: `document 1["a"]: type changed (Python Jinja2: number, MiniJinja: string)`},
+		{name: "field value differs", primary: "data: {token: sensitive-primary}", shadow: "data: {token: sensitive-shadow}", wantReason: `document 1["data"]["token"]: value changed`},
+		{name: "fields added and removed", primary: "{z: null, a: 1}", shadow: "{b: 1, a: 1}", wantReason: `document 1["b"]: only in MiniJinja; document 1["z"]: only in Python Jinja2`},
+		{name: "list length differs", primary: "items: [1, 2]", shadow: "items: [1]", wantReason: `document 1["items"]: list length changed (Python Jinja2: 2, MiniJinja: 1)`},
+		{name: "document count differs", primary: "a: 1\n---\nb: 2", shadow: "a: 1", wantReason: "document count: Python Jinja2 2, MiniJinja 1"},
 		{name: "non YAML", primary: "[not YAML", shadow: "[also not YAML"},
 		{name: "shadow produced invalid YAML", primary: "a: 1", shadow: "[not YAML", wantReason: "MiniJinja did not produce valid YAML"},
 		{name: "only shadow render failed", primary: "[not YAML", shadowErr: errors.New("sensitive error"), wantReason: "MiniJinja failed to render"},
@@ -69,6 +73,12 @@ func TestCompareRenderers(t *testing.T) {
 	}
 }
 
+func TestRenderedYAMLDifferenceLimitsDetails(t *testing.T) {
+	got := renderedYAMLDifference("[1, 1, 1, 1, 1, 1]", "[2, 2, 2, 2, 2, 2]")
+	require.Equal(t, "the rendered YAML differs: document 1[0]: value changed; document 1[1]: value changed; "+
+		"document 1[2]: value changed; document 1[3]: value changed; document 1[4]: value changed; further differences omitted", got)
+}
+
 func TestPythonRendererComparesMiniJinja(t *testing.T) {
 	var warnings []string
 	ctx := status.NewContext(t.Context(), status.NewSimpleStatusHandler(func(level status.Level, message string) {
@@ -89,7 +99,7 @@ func TestPythonRendererComparesMiniJinja(t *testing.T) {
 	require.Equal(t, "value: 2.0", got)
 	require.Len(t, warnings, 1)
 	require.Contains(t, warnings[0], "template.yaml")
-	require.Contains(t, warnings[0], "the rendered YAML differs")
+	require.Contains(t, warnings[0], `the rendered YAML differs: document 1["value"]: value changed`)
 
 	warnings = nil
 	mini, err := NewRenderer(ctx, RendererOptions{Strict: true, ExperimentalMiniJinja: true})
