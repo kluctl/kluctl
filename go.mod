@@ -59,7 +59,7 @@ require (
 	github.com/kluctl/kluctl/lib v0.0.0
 	github.com/mitsuhiko/minijinja/minijinja-go/v2 v2.24.1-0.20260915194447-7e952a395b47
 	github.com/ohler55/ojg v1.28.10
-	github.com/onsi/gomega v1.44.0
+	github.com/onsi/gomega v1.45.0
 	github.com/otiai10/copy v1.14.1
 	github.com/pkg/errors v0.9.1
 	github.com/prometheus/client_golang v1.25.0
