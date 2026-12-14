@@ -332,9 +332,9 @@ func (pt *preparedTarget) buildRestConfig(ctx context.Context) (*rest.Config, er
 		if err != nil {
 			return nil, err
 		}
-		restConfig, err = clientcmd.RESTConfigFromKubeConfig(kubeConfig)
+		restConfig, _, err = kluctl_project.LoadKubeconfigFromBytes(kubeConfig, nil)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("loading spec.kubeConfig from secret %q: %w", pt.pp.obj.Spec.KubeConfig.SecretRef.Name, err)
 		}
 	} else {
 		restConfig = rest.CopyConfig(pt.pp.r.RestConfig)
@@ -595,6 +595,8 @@ func (pp *preparedProject) loadKluctlProject(ctx context.Context, pt *preparedTa
 	}
 	if pt != nil {
 		loadArgs.ClientConfigGetter = pt.clientConfigGetter(ctx)
+		loadArgs.OverrideTargetKubeconfig = pp.obj.Spec.KubeConfig != nil
+		loadArgs.ConfigureTargetRestConfig = pt.setImpersonationConfig
 	}
 
 	p, err := kluctl_project.LoadKluctlProject(ctx, loadArgs, pp.j2)
@@ -857,6 +859,10 @@ func (pt *preparedTarget) kluctlValidate(targetContext *target_context.TargetCon
 	return validateResult
 }
 
+func needsSourceForDelete(obj *kluctlv1.KluctlDeployment) bool {
+	return obj.Spec.KubeConfig == nil && obj.Spec.Target != nil && *obj.Spec.Target != ""
+}
+
 func (pt *preparedTarget) kluctlDelete(ctx context.Context, discriminator string) (*result.CommandResult, error) {
 	if !pt.pp.obj.Spec.Delete {
 		return nil, nil
@@ -869,9 +875,29 @@ func (pt *preparedTarget) kluctlDelete(ctx context.Context, discriminator string
 
 	cmd := commands.NewDeleteCommand(discriminator, nil, inclusion, false)
 
-	restConfig, err := pt.buildRestConfig(ctx)
-	if err != nil {
-		return nil, err
+	var restConfig *rest.Config
+	if needsSourceForDelete(pt.pp.obj) {
+		p, err := pt.pp.loadKluctlProject(ctx, pt)
+		if err != nil {
+			return nil, err
+		}
+		var contextOverride string
+		if pt.pp.obj.Spec.Context != nil {
+			contextOverride = *pt.pp.obj.Spec.Context
+		}
+		restConfig, _, err = p.LoadK8sConfig(ctx, *pt.pp.obj.Spec.Target, contextOverride, false)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		restConfig, err = pt.buildRestConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if restConfig == nil {
+		return nil, fmt.Errorf("no Kubernetes configuration for deletion")
 	}
 
 	discovery, mapper, err := k8s2.CreateDiscoveryAndMapper(ctx, restConfig)
@@ -882,6 +908,17 @@ func (pt *preparedTarget) kluctlDelete(ctx context.Context, discriminator string
 	k, err := k8s2.NewK8sCluster(ctx, restConfig, discovery, mapper, pt.pp.r.DryRun || pt.pp.obj.Spec.DryRun)
 	if err != nil {
 		return nil, err
+	}
+
+	// The kubeconfig may have changed since reconciliation. Never delete on a different cluster.
+	if pt.pp.obj.Status.TargetKey.ClusterId != "" {
+		clusterId, err := k.GetClusterId()
+		if err != nil {
+			return nil, err
+		}
+		if clusterId != pt.pp.obj.Status.TargetKey.ClusterId {
+			return nil, fmt.Errorf("refusing to delete resources: configured cluster differs from the last reconciled cluster")
+		}
 	}
 
 	// Use the last reconciled namespace, just as we use the last reconciled discriminator.

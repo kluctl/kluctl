@@ -97,7 +97,7 @@ func NewTargetContext(ctx context.Context, p *kluctl_project.LoadedKluctlProject
 		}
 	}
 
-	sopsDecryptor, err := buildSopsDecrypter(ctx, p.LoadArgs.ProjectDir, client, target, p.LoadArgs.AddKeyServersFunc)
+	sopsDecryptor, err := p.BuildSopsDecrypter(ctx, p.LoadArgs.ProjectDir, client, target)
 	if err != nil {
 		return nil, err
 	}

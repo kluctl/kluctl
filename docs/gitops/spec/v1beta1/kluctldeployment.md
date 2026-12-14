@@ -359,15 +359,18 @@ and suggest the auto-detected deployment to you.
 As Kluctl is meant to be a CLI-first tool, it expects a kubeconfig to be present while deployments are
 performed. The controller will generate such kubeconfigs on-the-fly before performing the actual deployment.
 
-The kubeconfig can be generated from 3 different sources:
-1. The default impersonation service account specified at controller startup (via `--default-service-account`)
-2. The service account specified via `spec.serviceAccountName` in the KluctlDeployment
-3. The secret specified via `spec.kubeConfig` in the KluctlDeployment.
+The controller selects the kubeconfig in this order:
+1. The secret specified via `spec.kubeConfig` in the KluctlDeployment (using `data.value` by default).
+2. The [kubeconfig configured on the selected Kluctl target](../../../kluctl/kluctl-project/targets/README.md#kubeconfig),
+   which can be SOPS-encrypted.
+3. The controller's own cluster configuration, exposed through a context named `default`.
 
-The behavior/functionality of 1. and 2. is comparable to how the [kustomize-controller](https://fluxcd.io/docs/components/kustomize/kustomization/#role-based-access-control)
-handles impersonation, with the difference that a kubeconfig with a "default" context is created in-between.
+The controller impersonates `spec.serviceAccountName` if set, or the default service account configured at startup
+via `--default-service-account` if set. This works similarly to the
+[kustomize-controller](https://fluxcd.io/docs/components/kustomize/kustomization/#role-based-access-control).
 
-`spec.kubeConfig` will simply load the kubeconfig from `data.value` of the specified secret.
+When `spec.delete` is enabled and a target is selected without a `spec.kubeConfig` override, keep the project source
+and its target kubeconfig available for finalization. The controller reloads the target to resolve the cluster before deletion.
 
 Kluctl [targets](../../../kluctl/kluctl-project/targets) specify a context name that is expected to
 be present in the kubeconfig while deploying. As the context found in the generated kubeconfig does not necessarily

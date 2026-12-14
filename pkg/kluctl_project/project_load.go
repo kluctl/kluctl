@@ -29,6 +29,10 @@ type LoadKluctlProjectArgs struct {
 
 	AddKeyServersFunc  func(ctx context.Context, d *decryptor.Decryptor) error
 	ClientConfigGetter func(context *string) (*rest.Config, *api.Config, error)
+
+	SkipK8sConfig             bool
+	OverrideTargetKubeconfig  bool
+	ConfigureTargetRestConfig func(*rest.Config)
 }
 
 func (c *LoadedKluctlProject) getConfigPath() string {

@@ -120,15 +120,17 @@ func withKluctlProjectFromArgs(ctx context.Context, kubeconfigFlags *args.Kubeco
 	}
 
 	loadArgs := kluctl_project.LoadKluctlProjectArgs{
-		RepoRoot:           repoRoot,
-		ProjectDir:         projectDir,
-		ProjectConfig:      projectFlags.ProjectConfig.String(),
-		ExternalArgs:       externalArgs,
-		GitRP:              gitRp,
-		OciRP:              ociRp,
-		OciAuthProvider:    ociAuth,
-		HelmAuthProvider:   helmAuth,
-		ClientConfigGetter: clientConfigGetter(kubeconfigFlags, forCompletion),
+		RepoRoot:                 repoRoot,
+		ProjectDir:               projectDir,
+		ProjectConfig:            projectFlags.ProjectConfig.String(),
+		ExternalArgs:             externalArgs,
+		GitRP:                    gitRp,
+		OciRP:                    ociRp,
+		OciAuthProvider:          ociAuth,
+		HelmAuthProvider:         helmAuth,
+		ClientConfigGetter:       clientConfigGetter(kubeconfigFlags),
+		SkipK8sConfig:            forCompletion,
+		OverrideTargetKubeconfig: kubeconfigFlags != nil && kubeconfigFlags.Kubeconfig.String() != "",
 	}
 
 	p, err := kluctl_project.LoadKluctlProject(ctx, loadArgs, j2)
@@ -291,12 +293,8 @@ func withProjectTargetCommandContext(ctx context.Context, args projectTargetComm
 	return cb(cmdCtx)
 }
 
-func clientConfigGetter(kubeconfigFlags *args.KubeconfigFlags, forCompletion bool) func(context *string) (*rest.Config, *api.Config, error) {
+func clientConfigGetter(kubeconfigFlags *args.KubeconfigFlags) func(context *string) (*rest.Config, *api.Config, error) {
 	return func(context *string) (*rest.Config, *api.Config, error) {
-		if forCompletion {
-			return nil, nil, nil
-		}
-
 		configLoadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
 		if kubeconfigFlags != nil {
 			configLoadingRules.ExplicitPath = kubeconfigFlags.Kubeconfig.String()
