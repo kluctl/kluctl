@@ -1,7 +1,8 @@
-package target_context
+package kluctl_project
 
 import (
 	"context"
+
 	"github.com/getsops/sops/v3/keyservice"
 	"github.com/getsops/sops/v3/kms"
 	"github.com/kluctl/kluctl/v2/pkg/clouds/aws"
@@ -11,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func buildSopsDecrypter(ctx context.Context, rootDir string, client client.Client, target *types.Target, addKeyServersFunc func(ctx context.Context, d *decryptor.Decryptor) error) (*decryptor.Decryptor, error) {
+func (p *LoadedKluctlProject) BuildSopsDecrypter(ctx context.Context, rootDir string, client client.Client, target *types.Target) (*decryptor.Decryptor, error) {
 	d := decryptor.NewDecryptor(rootDir, decryptor.MaxEncryptedFileSize)
 
 	err := addAwsKeyServers(ctx, client, d, target)
@@ -19,8 +20,8 @@ func buildSopsDecrypter(ctx context.Context, rootDir string, client client.Clien
 		return nil, err
 	}
 
-	if addKeyServersFunc != nil {
-		err = addKeyServersFunc(ctx, d)
+	if p.LoadArgs.AddKeyServersFunc != nil {
+		err = p.LoadArgs.AddKeyServersFunc(ctx, d)
 		if err != nil {
 			return nil, err
 		}

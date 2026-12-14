@@ -25,6 +25,8 @@ targets:
 ...
   - name: <target_name>
     context: <context_name>
+    kubeconfig:
+      path: kubeconfigs/example.yaml
     namespace: <namespace_name>
     args:
       arg1: <value1>
@@ -49,8 +51,45 @@ This field specifies the name of the target. The name must be unique. It is refe
 [-t](../../commands/common-arguments.md) option.
 
 ## context
-This field specifies the kubectl context of the target cluster. The context must exist in the currently active kubeconfig.
-If this field is omitted, Kluctl will always use the currently active context.
+This field specifies the Kubernetes context of the target cluster. The context must exist in the kubeconfig used for
+this target. If omitted, Kluctl uses that kubeconfig's `current-context`. Use `--context` on the CLI or `spec.context`
+in GitOps to override the context.
+
+## kubeconfig
+
+Use `kubeconfig` to select a kubeconfig file for a target. For a file in the same repository, specify a path relative
+to the Kluctl project directory. The path may point outside the project directory, but must stay inside the repository.
+
+```yaml
+targets:
+  - name: dev
+    kubeconfig:
+      path: kubeconfigs/dev.yaml
+```
+
+For a file in another Git repository, specify its URL and a file path relative to the repository root. The optional
+`ref` selects a branch, tag or commit; omit it to use the default branch. Kluctl uses its usual Git credentials.
+
+```yaml
+targets:
+  - name: prod
+    kubeconfig:
+      git:
+        url: https://github.com/example/cluster-configs.git
+        ref:
+          branch: main
+        path: kubeconfigs/prod.sops.yaml
+```
+
+Both sources accept plain or [SOPS-encrypted](../../deployments/sops.md) YAML or JSON. Use a `.json` extension for
+SOPS-encrypted JSON and don't use SOPS's `mac_only_encrypted` option. Kluctl decrypts the file in memory using local
+SOPS credentials on the CLI or the [controller's decryption configuration](../../../gitops/spec/v1beta1/kluctldeployment.md#secrets-decryption)
+in GitOps. Decryption happens before connecting to the target cluster, so it cannot use a service account from that cluster.
+
+Keep kubeconfig files outside deployment directories so they are not included in rendered output.
+
+The CLI's `--kubeconfig` flag and GitOps `spec.kubeConfig` take precedence over the target's kubeconfig. If no target
+kubeconfig is set, Kluctl uses its usual kubeconfig loading behavior. Offline commands do not fetch or read it.
 
 ## namespace
 

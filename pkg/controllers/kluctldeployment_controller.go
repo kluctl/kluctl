@@ -452,8 +452,9 @@ func (r *KluctlDeploymentReconciler) doFinalize(ctx context.Context, obj *kluctl
 
 	log.Info(fmt.Sprintf("Deleting objects with discriminator '%s'", obj.Status.TargetKey.Discriminator))
 
-	pp, err := prepareProject(ctx, r, obj, false)
+	pp, err := prepareProject(ctx, r, obj, needsSourceForDelete(obj))
 	if err != nil {
+		log.Error(err, "failed to prepare project for deletion")
 		return
 	}
 	defer pp.cleanup(ctx)

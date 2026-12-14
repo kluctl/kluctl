@@ -1,9 +1,10 @@
 package e2e
 
 import (
+	"testing"
+
 	"github.com/kluctl/kluctl/v2/e2e/test_project"
 	"github.com/kluctl/kluctl/v2/pkg/utils/uo"
-	"testing"
 )
 
 func prepareContextTest(t *testing.T) *test_project.TestProject {

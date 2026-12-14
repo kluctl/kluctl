@@ -109,6 +109,11 @@ func NewDecryptor(root string, maxFileSize int64) *Decryptor {
 	}
 }
 
+// RequireSopsMAC enables verification of the encrypted document's integrity.
+func (d *Decryptor) RequireSopsMAC() {
+	d.checkSopsMac = true
+}
+
 func (d *Decryptor) AddLocalKeyService() {
 	d.AddKeyServiceClient(keyservice.NewLocalClient())
 }
@@ -157,6 +162,10 @@ func (d *Decryptor) SopsDecryptWithFormat(data []byte, inputFormat, outputFormat
 	tree, err := store.LoadEncryptedFile(data)
 	if err != nil {
 		return nil, sopsUserErr(fmt.Sprintf("failed to load encrypted %s data", sopsFormatToString[inputFormat]), err)
+	}
+
+	if d.checkSopsMac && tree.Metadata.MACOnlyEncrypted {
+		return nil, fmt.Errorf("SOPS MAC must cover the entire document (do not use mac-only-encrypted)")
 	}
 
 	for _, group := range tree.Metadata.KeyGroups {
