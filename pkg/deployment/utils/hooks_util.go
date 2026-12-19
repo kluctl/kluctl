@@ -115,7 +115,7 @@ func (u *HooksUtil) RunHooks(hooks []*hook) {
 		if !h.wait || u.a.o.NoWait {
 			continue
 		}
-		waitResults[ref] = u.a.WaitReadiness(ref, h.timeout)
+		waitResults[ref] = u.a.WaitReadiness(ref, h.timeout, "hook at "+u.a.itemLocation)
 	}
 
 	var deleteAfterObjects []*hook

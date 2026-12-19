@@ -41,6 +41,9 @@ type ApplyUtilOptions struct {
 }
 
 type ApplyUtil struct {
+	itemLocation    string
+	barrierLocation string
+
 	ctx context.Context
 
 	dew                *DeploymentErrorsAndWarnings
@@ -492,7 +495,7 @@ func (a *ApplyUtil) handleObservedCRD(r *uo.UnstructuredObject) {
 	}
 }
 
-func (a *ApplyUtil) WaitReadiness(ref k8s2.ObjectRef, timeout time.Duration) bool {
+func (a *ApplyUtil) WaitReadiness(ref k8s2.ObjectRef, timeout time.Duration, origin string) bool {
 	if a.o.DryRun {
 		return true
 	}
@@ -578,7 +581,10 @@ func (a *ApplyUtil) WaitReadiness(ref k8s2.ObjectRef, timeout time.Duration) boo
 		case <-time.After(500 * time.Millisecond):
 			continue
 		case <-timeoutTimer.C:
-			err := fmt.Errorf("timed out while waiting for readiness of %s", ref.String())
+			if a.barrierLocation != "" {
+				origin += ", barrier at " + a.barrierLocation
+			}
+			err := fmt.Errorf("timed out while waiting for readiness of %s (%s)", ref.String(), origin)
 			status.Warningf(a.ctx, "%s (%ds elapsed)", err.Error(), elapsed)
 			if status.IsTraceEnabled(a.ctx) {
 				y, err := yaml.WriteYamlString(o)
@@ -598,11 +604,11 @@ func (a *ApplyUtil) WaitReadiness(ref k8s2.ObjectRef, timeout time.Duration) boo
 	return false
 }
 
-func (a *ApplyUtil) convertObjectRef(x types2.ObjectRefItem, refs map[k8s2.ObjectRef]bool) {
+func (a *ApplyUtil) convertObjectRef(x types2.ObjectRefItem) []k8s2.ObjectRef {
 	ars, err := a.k.GetFilteredPreferredAPIResources(k8s.BuildGVKFilter(x.Group, nil, x.Kind))
 	if err != nil {
 		a.HandleError(k8s2.ObjectRef{}, err)
-		return
+		return nil
 	}
 	if len(ars) == 0 {
 		nameAndNs := x.Name
@@ -617,8 +623,9 @@ func (a *ApplyUtil) convertObjectRef(x types2.ObjectRefItem, refs map[k8s2.Objec
 			gk.Kind = *x.Kind
 		}
 		a.HandleError(k8s2.ObjectRef{}, fmt.Errorf("failed to wait for readiness of %s. resource with group/kind %s not found", nameAndNs, gk.String()))
-		return
+		return nil
 	}
+	refs := make([]k8s2.ObjectRef, 0, len(ars))
 	for _, ar := range ars {
 		ref := k8s2.ObjectRef{
 			Group:     ar.Group,
@@ -627,20 +634,25 @@ func (a *ApplyUtil) convertObjectRef(x types2.ObjectRefItem, refs map[k8s2.Objec
 			Name:      x.Name,
 			Namespace: x.Namespace,
 		}
-		refs[ref] = true
+		refs = append(refs, ref)
 	}
+	return refs
 }
 
 func (a *ApplyUtil) applyDeploymentItem(d *deployment.DeploymentItem) {
 	h := HooksUtil{a: a}
 
 	toDelete := map[k8s2.ObjectRef]bool{}
-	toWaitReadiness := map[k8s2.ObjectRef]bool{}
+	toWaitReadiness := map[k8s2.ObjectRef]string{}
 	for _, x := range d.Config.DeleteObjects {
-		a.convertObjectRef(x.ObjectRefItem, toDelete)
+		for _, ref := range a.convertObjectRef(x.ObjectRefItem) {
+			toDelete[ref] = true
+		}
 	}
-	for _, x := range d.Config.WaitReadinessObjects {
-		a.convertObjectRef(x.ObjectRefItem, toWaitReadiness)
+	for i, x := range d.Config.WaitReadinessObjects {
+		for _, ref := range a.convertObjectRef(x.ObjectRefItem) {
+			toWaitReadiness[ref] = fmt.Sprintf("%s.waitReadinessObjects[%d]", a.itemLocation, i)
+		}
 	}
 	for _, x := range d.Objects {
 		if x.GetK8sAnnotationBoolNoError("kluctl.io/delete", false) {
@@ -650,9 +662,15 @@ func (a *ApplyUtil) applyDeploymentItem(d *deployment.DeploymentItem) {
 		// hooks have their own waitReadiness logic, so we must skip them here. Otherwise we'd wait for an object
 		// didn't even get deployed yet (e.g. post-deploy hooks).
 		if h.GetHook(d, x) == nil {
-			waitReadiness := d.Config.WaitReadiness || d.WaitReadiness || x.GetK8sAnnotationBoolNoError("kluctl.io/wait-readiness", false)
-			if waitReadiness {
-				toWaitReadiness[x.GetK8sRef()] = true
+			ref := x.GetK8sRef()
+			if _, explicit := toWaitReadiness[ref]; explicit {
+				continue
+			}
+			switch {
+			case d.Config.WaitReadiness:
+				toWaitReadiness[ref] = a.itemLocation + ".waitReadiness"
+			case d.WaitReadiness || x.GetK8sAnnotationBoolNoError("kluctl.io/wait-readiness", false):
+				toWaitReadiness[ref] = "kluctl.io/wait-readiness annotation at " + a.itemLocation
 			}
 		}
 	}
@@ -723,13 +741,13 @@ func (a *ApplyUtil) applyDeploymentItem(d *deployment.DeploymentItem) {
 		}
 	}
 	// Wait for readiness if needed after we have applied all objects
-	for ref, _ := range toWaitReadiness {
+	for ref, origin := range toWaitReadiness {
 		if a.abortSignal.Load().(bool) {
 			break
 		}
 
 		if !a.o.NoWait {
-			a.WaitReadiness(ref, 0)
+			a.WaitReadiness(ref, 0, origin)
 		}
 	}
 	if a.abortSignal.Load().(bool) {
@@ -804,10 +822,21 @@ func (a *ApplyDeploymentsUtil) ApplyDeployments(deployments []*deployment.Deploy
 		}
 	}
 
-	for _, d_ := range deployments {
-		d := d_
+	// Look ahead once per batch, including the barrier item's own waits.
+	batchEnd := -1
+	var barrierLocation string
+	for i, d := range deployments {
 		if a.abortSignal.Load().(bool) {
 			break
+		}
+
+		if i > batchEnd {
+			for batchEnd = i; batchEnd < len(deployments); batchEnd++ {
+				barrierLocation = deployments[batchEnd].BarrierLocation()
+				if barrierLocation != "" {
+					break
+				}
+			}
 		}
 
 		_ = sem.Acquire(context.Background(), 1)
@@ -822,6 +851,8 @@ func (a *ApplyDeploymentsUtil) ApplyDeployments(deployments []*deployment.Deploy
 			)
 		}
 		a2 := a.NewApplyUtil(a.ctx, sctx)
+		a2.itemLocation = d.ConfigLocation()
+		a2.barrierLocation = barrierLocation
 
 		wg.Add(1)
 		go func() {
@@ -834,8 +865,7 @@ func (a *ApplyDeploymentsUtil) ApplyDeployments(deployments []*deployment.Deploy
 			sctx.Failed()
 		}()
 
-		barrier := d.Config.Barrier || d.Barrier
-		if barrier {
+		if i == batchEnd {
 			barrierMessage := "Waiting on barrier..."
 			if d.Config.Message != nil {
 				barrierMessage = fmt.Sprintf("Waiting on barrier: %s", *d.Config.Message)

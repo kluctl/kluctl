@@ -51,7 +51,7 @@ func NewDeploymentCollection(ctx SharedContext, project *DeploymentProject, imag
 	return dc, nil
 }
 
-func (c *DeploymentCollection) createBarrierDummy(project *DeploymentProject) *DeploymentItem {
+func (c *DeploymentCollection) createBarrierDummy(project *DeploymentProject, configIndex int) *DeploymentItem {
 	tmpDiConfig := &types.DeploymentItemConfig{
 		Barrier: true,
 	}
@@ -59,6 +59,7 @@ func (c *DeploymentCollection) createBarrierDummy(project *DeploymentProject) *D
 	if err != nil {
 		panic(err)
 	}
+	di.configIndex = configIndex
 	return di
 }
 
@@ -113,7 +114,7 @@ func (c *DeploymentCollection) collectAllDeployments(project *DeploymentProject,
 			}
 			ret = append(ret, ret2...)
 			if diConfig.Barrier {
-				ret = append(ret, c.createBarrierDummy(project))
+				ret = append(ret, c.createBarrierDummy(project, i))
 			}
 		} else {
 			index, dir2 := findDeploymentItemIndex(project, diConfig.Path, indexes)
@@ -121,6 +122,7 @@ func (c *DeploymentCollection) collectAllDeployments(project *DeploymentProject,
 			if err != nil {
 				return nil, err
 			}
+			di.configIndex = i
 			ret = append(ret, di)
 		}
 	}

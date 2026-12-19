@@ -35,5 +35,6 @@ func TestHooksAbortOnError(t *testing.T) {
 
 	stderr, err := s.deployAndAssertConfigMaps(t, []string{"hook1"}, "--abort-on-error")
 	assert.Error(t, err)
-	assert.Contains(t, stderr, "timed out while waiting for readiness of")
+	assert.Contains(t, stderr, "timed out while waiting for readiness of "+s.p.TestSlug()+"/ConfigMap/hook1 (hook at deployment.yml:deployments[0])")
+	assert.NotContains(t, stderr, "barrier at ")
 }
