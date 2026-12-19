@@ -131,3 +131,54 @@ func TestWaitReadinessViaKustomizationWithHook(t *testing.T) {
 		}, "")
 	})
 }
+
+func newReadinessTimeoutProject(t *testing.T, dir string) *test_project.TestProject {
+	t.Helper()
+	p := test_project.NewTestProject(t)
+	createNamespace(t, defaultCluster1, p.TestSlug())
+	p.UpdateTarget("test", func(target *uo.UnstructuredObject) {})
+	addConfigMapDeployment(p, dir, nil, resourceOpts{
+		name:        "unready",
+		namespace:   p.TestSlug(),
+		annotations: map[string]string{"kluctl.io/is-ready": "false"},
+	})
+	return p
+}
+
+func TestReadinessTimeoutAtBarrier(t *testing.T) {
+	p := newReadinessTimeoutProject(t, "cm")
+	p.AddDeploymentItem(".", uo.FromMap(map[string]any{
+		"barrier": true,
+		"waitReadinessObjects": []any{map[string]any{
+			"kind":      "ConfigMap",
+			"namespace": p.TestSlug(),
+			"name":      "unready",
+		}},
+	}))
+
+	stdout, stderr, err := p.Kluctl(t, "deploy", "--yes", "-t", "test", "--readiness-timeout", "3s")
+	assert.Error(t, err)
+	want := "timed out while waiting for readiness of " + p.TestSlug() + "/ConfigMap/unready " +
+		"(deployment.yml:deployments[1].waitReadinessObjects[0], barrier at deployment.yml:deployments[1])"
+	assert.Regexp(t, regexp.QuoteMeta(want)+` \(\d+s elapsed\)`, stderr)
+	assert.Contains(t, stdout, want)
+}
+
+func TestReadinessTimeoutAtParentBarrier(t *testing.T) {
+	p := newReadinessTimeoutProject(t, "infrastructure/cm")
+	p.UpdateDeploymentItems("infrastructure", func(items []*uo.UnstructuredObject) []*uo.UnstructuredObject {
+		_ = items[0].SetNestedField(true, "waitReadiness")
+		return items
+	})
+	p.UpdateDeploymentItems(".", func(items []*uo.UnstructuredObject) []*uo.UnstructuredObject {
+		barrier := uo.FromMap(map[string]any{"barrier": true})
+		return []*uo.UnstructuredObject{barrier, items[0], barrier, barrier}
+	})
+
+	_, stderr, err := p.Kluctl(t, "deploy", "--yes", "-t", "test", "--readiness-timeout", "3s")
+	assert.Error(t, err)
+	assert.Contains(t, stderr, "timed out while waiting for readiness of "+p.TestSlug()+"/ConfigMap/unready "+
+		"(infrastructure/deployment.yml:deployments[0].waitReadiness, barrier at deployment.yml:deployments[2])")
+	assert.NotContains(t, stderr, "barrier at deployment.yml:deployments[0]")
+	assert.NotContains(t, stderr, "barrier at deployment.yml:deployments[3]")
+}

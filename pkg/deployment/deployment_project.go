@@ -24,6 +24,8 @@ type DeploymentProject struct {
 	relDir string
 	absDir string
 
+	configPath string
+
 	Config types.DeploymentProjectConfig
 
 	includes map[int]*DeploymentProject
@@ -88,6 +90,7 @@ func (p *DeploymentProject) loadConfig() error {
 		}
 	}
 	configPath = yaml.FixPathExt(configPath)
+	p.configPath = filepath.ToSlash(filepath.Join(p.relDir, filepath.Base(configPath)))
 
 	err := p.VarsCtx.RenderYamlFile(configPath, p.getRenderSearchDirs(), &p.Config)
 	if err != nil {
