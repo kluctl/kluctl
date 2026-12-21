@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/cli-utils/pkg/flowcontrol"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -134,9 +135,7 @@ func (cmd *controllerRunCmd) Run(ctx context.Context) error {
 		// if you are doing or is intended to do any operation such as perform cleanups
 		// after the manager stops then its usage might be unsafe.
 		// LeaderElectionReleaseOnCancel: true,
-		Cache: cache.Options{
-			DefaultNamespaces: cacheNamespaces,
-		},
+		Cache: buildControllerCacheOptions(cmd.Namespace, cacheNamespaces),
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
@@ -188,7 +187,7 @@ func (cmd *controllerRunCmd) Run(ctx context.Context) error {
 		SshPool:               sshPool,
 	}
 
-	r.ResultStore, err = buildResultStoreRW(ctx, restConfig, mgr.GetRESTMapper(), &cmd.CommandResultFlags, "", true)
+	r.ResultStore, err = buildResultStoreRW(ctx, restConfig, mgr.GetRESTMapper(), &cmd.CommandResultFlags, cmd.Namespace, true)
 	if err != nil {
 		return err
 	}
@@ -218,6 +217,22 @@ func (cmd *controllerRunCmd) Run(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func buildControllerCacheOptions(namespace string, defaultNamespaces map[string]cache.Config) cache.Options {
+	opts := cache.Options{
+		DefaultNamespaces: defaultNamespaces,
+	}
+	if namespace != "" {
+		opts.ByObject = map[client.Object]cache.ByObject{
+			&kluctlv1.KluctlDeployment{}: cache.ByObject{
+				Namespaces: map[string]cache.Config{
+					namespace: cache.Config{},
+				},
+			},
+		}
+	}
+	return opts
 }
 
 // taken from clientcmd
