@@ -32,6 +32,8 @@ type DeploymentItem struct {
 	dir       *string
 	index     int
 
+	configIndex int
+
 	// These values come from the metadata of the kustomization.yml
 	Barrier       bool
 	WaitReadiness bool
@@ -45,6 +47,24 @@ type DeploymentItem struct {
 	RelRenderedDir        string
 	RenderedDir           string
 	renderedYamlPath      string
+}
+
+func (di *DeploymentItem) ConfigLocation() string {
+	if di.Project.configPath == "" {
+		// A standalone kustomization has no deployment configuration.
+		return filepath.ToSlash(di.RelToSourceItemDir)
+	}
+	return fmt.Sprintf("%s:deployments[%d]", di.Project.configPath, di.configIndex)
+}
+
+func (di *DeploymentItem) BarrierLocation() string {
+	if di.Config.Barrier {
+		return di.ConfigLocation()
+	}
+	if di.Barrier {
+		return filepath.ToSlash(di.RelToSourceItemDir) + " (kluctl.io/barrier annotation)"
+	}
+	return ""
 }
 
 func NewDeploymentItem(ctx SharedContext, project *DeploymentProject, collection *DeploymentCollection, config *types.DeploymentItemConfig, dir *string, index int) (*DeploymentItem, error) {
