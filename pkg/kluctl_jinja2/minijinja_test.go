@@ -19,6 +19,19 @@ func miniRenderer(t *testing.T, strict bool) *jinja2.Jinja2 {
 	return r
 }
 
+func TestMiniJinjaPercentFormattingHint(t *testing.T) {
+	r := miniRenderer(t, true)
+	for _, template := range []string{`{{ '%s' % 'app' }}`, `{{ '%d' % 42 }}`, `{{ '%s-%s' % ('a', 'b') }}`} {
+		_, err := r.RenderString(template)
+		require.ErrorContains(t, err, "cannot modulo string by ")
+		require.ErrorContains(t, err, `{{ "%s" | format(name) }} instead of {{ "%s" % name }}`)
+	}
+
+	_, err := r.RenderString(`{{ 5 % 'app' }}`)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "Hint:")
+}
+
 func TestMiniJinjaExtensions(t *testing.T) {
 	r := miniRenderer(t, true)
 	tests := []struct{ name, template, want string }{
