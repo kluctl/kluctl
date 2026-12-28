@@ -98,8 +98,14 @@ func callPythonMethod(state *mj.State, receiver value.Value, method string, args
 }
 
 func formatMiniJinjaError(err error) error {
-	if e, ok := err.(*mj.Error); ok && e.Cause != nil {
-		return fmt.Errorf("%s: %w", e, formatMiniJinjaError(e.Cause))
+	if e, ok := err.(*mj.Error); ok {
+		if e.Cause != nil {
+			return fmt.Errorf("%s: %w", e, formatMiniJinjaError(e.Cause))
+		}
+		if e.Kind == mj.ErrInvalidOperation && strings.HasPrefix(e.Message, "cannot modulo string by ") {
+			const hint = `MiniJinja does not support Python-style string formatting with '%'. Use the 'format' filter instead: {{ "%s" | format(name) }} instead of {{ "%s" % name }}.`
+			return fmt.Errorf("%w\nHint: %s", e, hint)
+		}
 	}
 	return err
 }
