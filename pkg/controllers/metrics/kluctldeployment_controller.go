@@ -84,10 +84,12 @@ func init() {
 	metrics.Registry.MustRegister(pruneEnabled)
 	metrics.Registry.MustRegister(deleteEnabled)
 	metrics.Registry.MustRegister(sourceSpec)
+	metrics.Registry.MustRegister(gitSourceSpec)
+	metrics.Registry.MustRegister(ociSourceSpec)
 }
 
 func NewKluctlDeploymentInterval(namespace string, name string) prometheus.Gauge {
-	return dryRunEnabled.WithLabelValues(namespace, name)
+	return deploymentInterval.WithLabelValues(namespace, name)
 }
 
 func NewKluctlDryRunEnabled(namespace string, name string) prometheus.Gauge {
